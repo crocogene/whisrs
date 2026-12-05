@@ -65,11 +65,9 @@ class GigaamSidecar:
         download_root: Optional[str],
         future_context_ms: Optional[int] = None,
         utterance_silence_ms: int = 480,
+        runtime: str = "torch",
+        onnx_dir: Optional[str] = None,
     ) -> None:
-        import torch  # noqa: PLC0415 - deferred so tests can import the module
-
-        import gigaam  # noqa: PLC0415
-
         self.model_name = model_name
         self.device = device
         self.head = head
@@ -77,6 +75,17 @@ class GigaamSidecar:
         self.batch_size = batch_size
         self.future_context_ms = future_context_ms
         self.utterance_silence_ms = utterance_silence_ms
+        self.runtime = runtime
+        self.rten: Optional[Any] = None
+
+        if runtime == "rten":
+            self._init_rten(onnx_dir)
+            return
+
+        import torch  # noqa: PLC0415 - deferred so tests can import the module
+
+        import gigaam  # noqa: PLC0415
+
         self.gigaam = gigaam
 
         device_obj = torch.device(device or "cpu")
@@ -100,6 +109,31 @@ class GigaamSidecar:
                 f"model {model_name} has heads {self.heads}, not '{head}'"
             )
 
+    def _init_rten(self, onnx_dir: Optional[str]) -> None:
+        if not onnx_dir:
+            raise ValueError("--runtime rten needs --onnx-dir (export_onnx.py output)")
+        from rten_runtime import RtenRuntime
+
+        self.rten = RtenRuntime(onnx_dir, None)
+        exported = self.rten.model_name
+        if not exported.startswith(self.model_name):
+            logger.warning(
+                "onnx dir holds %s but the sidecar serves %s; /transcribe model "
+                "checks will refuse requests for %s",
+                exported,
+                self.model_name,
+                self.model_name,
+            )
+        # The exported graphs carry a fixed context; the streaming flag above
+        # does not apply to them.
+        self.future_context_ms = self.rten.manifest.get("future_context_ms")
+        heads = self.rten.cfg.get("heads")
+        self.heads = sorted(heads.keys()) if heads else None
+        if self.heads and self.head not in self.heads:
+            raise ValueError(
+                f"exported model has heads {self.heads}, not '{self.head}'"
+            )
+
     @property
     def language_aware(self) -> bool:
         # Only the dual-head models' `transcribe` takes a `language` argument;
@@ -108,6 +142,17 @@ class GigaamSidecar:
 
     def make_stream_engine(self) -> StreamEngine:
         """A fresh `StreamEngine` for one live stream, sharing the models."""
+        if self.runtime == "rten":
+            if not self.vad:
+                raise HTTPException(
+                    status_code=400,
+                    detail="the sidecar runs with --no-vad; streaming needs the VAD",
+                )
+            return StreamEngine(
+                self.rten.stream(),
+                self.rten.vad(),
+                utterance_silence_ms=self.utterance_silence_ms,
+            )
         if self.vad_model is None:
             raise HTTPException(
                 status_code=400,
@@ -128,6 +173,8 @@ class GigaamSidecar:
         """Return a `TranscriptionResult` or `LongformTranscriptionResult`."""
         lang = (language or "").strip() or None
         try:
+            if self.runtime == "rten":
+                return self._transcribe_rten(audio_path)
             if self.vad:
                 # The VAD model loads (and is cached) inside gigaam on first
                 # use; long form covers audio of any length.
@@ -162,6 +209,24 @@ class GigaamSidecar:
         except Exception as exc:  # noqa: BLE001 - surfaced as a 500 detail
             logger.exception("transcription of %s failed", audio_path)
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    def _transcribe_rten(self, audio_path: Path) -> Any:
+        """Batch decode through rten: VAD segments, else the whole file.
+
+        Word timings are a torch-path feature for now; recordings still get
+        per-segment timings, which is what places their text.
+        """
+        from gigaam.vad_utils import segment_audio_file
+
+        vad_segments = None
+        if self.vad:
+            segments, boundaries = segment_audio_file(
+                str(audio_path),
+                16000,
+                vad=lambda audio: self.rten.vad().speech_probs(audio).numpy(),
+            )
+            vad_segments = list(zip(segments, boundaries))
+        return self.rten.transcribe(audio_path, vad_segments)
 
 
 def pick_head(result: Any, head: str) -> Any:
@@ -246,8 +311,9 @@ def create_app(sidecar: GigaamSidecar) -> FastAPI:
             "model": sidecar.model_name,
             "head": sidecar.head,
             "device": sidecar.device,
+            "runtime": sidecar.runtime,
             "vad": sidecar.vad,
-            "stream": sidecar.vad_model is not None,
+            "stream": sidecar.vad,
             "future_context_ms": sidecar.future_context_ms,
         }
 
@@ -258,7 +324,7 @@ def create_app(sidecar: GigaamSidecar) -> FastAPI:
     @app.websocket("/stream")
     async def stream(websocket: WebSocket) -> None:
         await websocket.accept()
-        if sidecar.vad_model is None:
+        if not sidecar.vad:
             await websocket.close(code=1011, reason="sidecar runs with --no-vad")
             return
         engine = sidecar.make_stream_engine()
@@ -402,6 +468,19 @@ def main() -> None:
         default=int(os.getenv("GIGAAM_UTTERANCE_SILENCE_MS", "480")),
         help="trailing VAD silence that ends one streamed utterance (default 480)",
     )
+    parser.add_argument(
+        "--runtime",
+        choices=["torch", "rten"],
+        default=os.getenv("GIGAAM_RUNTIME", "torch"),
+        help="inference engine: torch (default) or rten over exported ONNX "
+        "graphs (--onnx-dir); rten is a pure-Rust engine with self-contained "
+        "wheels, for distros without onnxruntime",
+    )
+    parser.add_argument(
+        "--onnx-dir",
+        default=os.getenv("GIGAAM_ONNX_DIR"),
+        help="export_onnx.py output directory, required by --runtime rten",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=os.getenv("GIGAAM_LOGLEVEL", "INFO").upper())
@@ -417,13 +496,16 @@ def main() -> None:
         download_root=args.download_root,
         future_context_ms=args.future_context_ms,
         utterance_silence_ms=args.utterance_silence_ms,
+        runtime=args.runtime,
+        onnx_dir=args.onnx_dir,
     )
     logger.info(
-        "serving %s (head=%s, device=%s, vad=%s, stream future_context=%sms) "
-        "on %s:%d",
+        "serving %s (head=%s, device=%s, runtime=%s, vad=%s, stream "
+        "future_context=%sms) on %s:%d",
         sidecar.model_name,
         sidecar.head,
         sidecar.device,
+        sidecar.runtime,
         sidecar.vad,
         sidecar.future_context_ms,
         args.host,

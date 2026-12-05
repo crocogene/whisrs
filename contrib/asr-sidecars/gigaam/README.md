@@ -36,8 +36,9 @@ pip install -r requirements.txt
 ```
 
 Then install the `gigaam` package itself **without its dependencies** — its
-metadata pins `onnxruntime`, which this torch-mode sidecar never imports
-(only `gigaam.onnx_utils` does):
+metadata pins `onnxruntime`, which this sidecar never imports (only
+`gigaam.onnx_utils` does, and the rten runtime shims the one class it
+touches):
 
 ```bash
 pip install --no-deps "gigaam @ git+https://github.com/salute-developers/GigaAM"
@@ -46,6 +47,29 @@ pip install --no-deps "gigaam @ git+https://github.com/salute-developers/GigaAM"
 On the first start the model checkpoints download from the GigaAM CDN into
 `~/.cache/gigaam` — roughly 500 MB for `v4_rnnt`, its two sentencepiece
 tokenizers and the VAD model — each verified by checksum.
+
+## RTen runtime (no onnxruntime)
+
+`--runtime rten` runs inference through
+[RTen](https://github.com/robertknight/rten), a pure-Rust ONNX engine with
+self-contained wheels, for systems that do not package onnxruntime (or want
+a ~2 MB runtime instead of one weighing hundreds of MB). Torch stays
+installed for the mel preprocessor; every model call — streaming encoder
+steps, RNNT decode, VAD — runs in rten.
+
+One-time export (writes ~1.9 GB of graphs):
+
+```bash
+python export_onnx.py --out ~/.local/share/whisrs/gigaam-onnx
+python server.py --runtime rten --onnx-dir ~/.local/share/whisrs/gigaam-onnx
+```
+
+Verified against the torch runtime on the GigaAM example clip: identical
+partial texts packet by packet, a bit-exact VAD, and a slightly faster
+wall clock. Two limitations for now: exported graphs bake in one
+`--future-context-ms` (the export's), and the rten batch path returns
+segments without word-level timings (recordings still get per-segment
+timings, which is what places their text).
 
 ## Run
 
@@ -65,6 +89,7 @@ python server.py \
   --batch-size 16 \         # GIGAAM_BATCH_SIZE (long-form frame recognizer)
   --future-context-ms 320 \ # GIGAAM_FUTURE_CONTEXT_MS (160/320/640; streaming lookahead)
   --utterance-silence-ms 480 \ # GIGAAM_UTTERANCE_SILENCE_MS (stream endpointing)
+  --runtime rten --onnx-dir DIR \ # GIGAAM_RUNTIME / GIGAAM_ONNX_DIR (see below)
   --no-vad                  # GIGAAM_VAD=0  (skip VAD; batch refuses audio over 30 s, no /stream)
 ```
 
