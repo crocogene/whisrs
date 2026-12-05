@@ -3,6 +3,7 @@
 pub mod asr_sidecar;
 pub mod deepgram;
 pub mod groq;
+pub mod local_gigaam;
 pub mod local_parakeet;
 pub mod local_vosk;
 #[cfg(feature = "local-whisper")]

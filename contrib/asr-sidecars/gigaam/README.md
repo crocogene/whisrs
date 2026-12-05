@@ -97,8 +97,20 @@ python server.py \
 
 ## Use with whisrs
 
-Batch dictation and recordings work today through the generic sidecar
-backend:
+The `local-gigaam` backend drives both endpoints — streaming dictation and
+batch/recordings:
+
+```toml
+[general]
+backend = "local-gigaam"
+
+[local-gigaam]
+url = "http://127.0.0.1:8767"
+model = "v4_rnnt"
+```
+
+Batch dictation and recordings also work through the generic sidecar backend,
+which needs no Rust changes beyond this directory:
 
 ```toml
 [general]
@@ -108,10 +120,6 @@ backend = "asr-sidecar"
 url = "http://127.0.0.1:8767/transcribe"
 model = "v4_rnnt"
 ```
-
-A first-class streaming `local-gigaam` backend (GigaAM VAD + `v4_rnnt`
-streaming over a WebSocket, so partial dictation results arrive while you
-speak) is being built on top of this sidecar.
 
 ### Streaming
 

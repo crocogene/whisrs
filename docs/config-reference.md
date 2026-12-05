@@ -262,3 +262,14 @@ Needs the `hooks` build feature. Guide: [Hooks](configuration.md#hooks).
 | Key | Type | Default | Values | Description |
 |---|---|---|---|---|
 | `model_path` | path | unset | a path | The backend this configures is not implemented yet. |
+
+## [local-gigaam]
+
+The [GigaAM sidecar](../contrib/asr-sidecars/gigaam/) on this machine: `v4_rnnt`
+streaming with the GigaAM VAD, CPU-first.
+
+| Key | Type | Default | Values | Description |
+|---|---|---|---|---|
+| `url` | string | `http://127.0.0.1:8767` | a base URL | The sidecar's base URL; `{url}/transcribe` takes batches and `{url}/stream` takes live audio. |
+| `model` | string | `v4_rnnt` | a model name | Sent with every request, so a sidecar on another model refuses. |
+| `api_key` | string | unset | a secret | Bearer token, only when the sidecar runs behind one. `WHISRS_GIGAAM_API_KEY` wins over it. |

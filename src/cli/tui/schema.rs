@@ -651,6 +651,38 @@ const BACKEND: &[Field] = &[
          WHISRS_ASR_SIDECAR_API_KEY wins over it.",
     ),
     field(
+        "local-gigaam.url",
+        "gigaam url",
+        Kind::Suggest {
+            unset: None,
+            check: Some(check_url),
+            from: Source::List(&[
+                "http://127.0.0.1:8767",
+                "http://127.0.0.1:8772",
+            ]),
+        },
+        "The GigaAM sidecar's base URL (contrib/asr-sidecars/gigaam): its /transcribe \
+         and /stream endpoints are derived from it.",
+    ),
+    field(
+        "local-gigaam.model",
+        "gigaam model",
+        Kind::Suggest {
+            unset: None,
+            check: None,
+            from: Source::List(&["v4_rnnt", "multilingual_v2_rnnt"]),
+        },
+        "The model the sidecar serves. Requests carry it, so a sidecar on another model \
+         refuses instead of answering with its own.",
+    ),
+    field(
+        "local-gigaam.api_key",
+        "gigaam api_key",
+        Kind::Secret,
+        "The sidecar's bearer token, only if you run it behind one. \
+         WHISRS_GIGAAM_API_KEY wins over it.",
+    ),
+    field(
         "openai-compatible-realtime.url",
         "realtime url",
         STRING,
@@ -1530,6 +1562,11 @@ mod tests {
             local_parakeet: Some(LocalParakeetConfig {
                 model_path: "p".into(),
             }),
+            local_gigaam: Some(LocalGigaamConfig {
+                url: "u".into(),
+                model: "m".into(),
+                api_key: some("k"),
+            }),
             asr_sidecar: Some(AsrSidecarConfig {
                 url: "u".into(),
                 model: "m".into(),
@@ -1773,6 +1810,7 @@ mod tests {
             ("local-whisper", fields_of::<LocalWhisperConfig>()),
             ("local-vosk", fields_of::<LocalVoskConfig>()),
             ("local-parakeet", fields_of::<LocalParakeetConfig>()),
+            ("local-gigaam", fields_of::<LocalGigaamConfig>()),
             ("asr-sidecar", fields_of::<AsrSidecarConfig>()),
             (
                 "openai-compatible-realtime",

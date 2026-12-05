@@ -36,9 +36,10 @@ enabled = true            # read-aloud is off by default; groq is its default ba
 ## Batch and streaming backends
 
 A streaming backend types text while you talk: `deepgram-streaming`, `openai-realtime`,
-`openai-compatible-realtime`, and `local-whisper` (phrase by phrase). A batch backend sends
+`openai-compatible-realtime`, `local-gigaam` (one phrase per pause), and `local-whisper`
+(phrase by phrase). A batch backend sends
 the audio when you stop and types the whole transcript at once: `groq`, `openai`,
-`deepgram`, `asr-sidecar`, and `local-whisper` with `[local-whisper] segmentation = "none"`.
+`deepgram`, `asr-sidecar`, `local-gigaam`, and `local-whisper` with `[local-whisper] segmentation = "none"`.
 They differ in:
 
 - **Auto-stop.** Streaming dictation stops after `[general] silence_timeout_ms` of silence
@@ -260,6 +261,30 @@ pause, so text appears as you talk; `"manual-commit"` sends one result when you 
 load the model (not only `pull` it), or it returns empty text. NVIDIA's Nemotron 3.5 ASR
 Streaming in [`nemo-speech`](../contrib/asr-sidecars/nemo-speech/) works with `lemonade`
 too, run with `--endpointing` to type each phrase at a pause.
+
+## Local GigaAM
+
+The `local-gigaam` backend talks to the
+[GigaAM sidecar](../contrib/asr-sidecars/gigaam/), which serves Sber's open `v4_rnnt`
+model (Russian and English, MIT) from this machine: streaming dictation types one phrase
+per pause — the sidecar's GigaAM VAD ends an utterance at each one — and recordings come
+back with per-segment timings from the same VAD's long-form segmentation. Inference is
+CPU-first, through PyTorch or, without onnxruntime, the pure-Rust
+[RTen](https://github.com/robertknight/rten) engine.
+
+```toml
+[general]
+backend = "local-gigaam"
+
+[local-gigaam]
+url = "http://127.0.0.1:8767"   # the sidecar's base URL
+model = "v4_rnnt"               # or multilingual_v2_rnnt for 21 languages
+```
+
+- `[general] prompt` and `vocabulary` do nothing there: the RNNT decoder takes no prompt,
+  and whisrs warns when either is set.
+- `[audio] upload_format = "opus"` is not sent: like the other local backends, GigaAM
+  receives the WAV it recorded.
 
 ## Read aloud
 

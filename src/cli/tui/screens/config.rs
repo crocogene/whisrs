@@ -2380,6 +2380,7 @@ pub fn key_target(path: &str) -> Option<TestTarget> {
         "deepgram.api_key" => backend("deepgram"),
         "openai.api_key" => backend("openai"),
         "asr-sidecar.api_key" => backend("asr-sidecar"),
+        "local-gigaam.api_key" => backend("local-gigaam"),
         "openai-compatible-realtime.api_key" => backend("openai-compatible-realtime"),
         "local-whisper.model_path" => backend("local-whisper"),
         "tts.api_key" => Some(TestTarget::Tts),
@@ -2797,7 +2798,8 @@ fn key_from(screen: &ConfigScreen, path: &str, env: &Env) -> KeyFrom {
     let config = screen.form.config();
     let section = path.split('.').next().unwrap_or_default();
     let backend = match section {
-        "deepgram" | "groq" | "openai" | "asr-sidecar" | "openai-compatible-realtime" => section,
+        "deepgram" | "groq" | "openai" | "asr-sidecar" | "local-gigaam"
+        | "openai-compatible-realtime" => section,
         _ => {
             let key = screen
                 .form

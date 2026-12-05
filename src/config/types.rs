@@ -42,6 +42,8 @@ pub struct Config {
     pub local_vosk: Option<LocalVoskConfig>,
     #[serde(default, rename = "local-parakeet")]
     pub local_parakeet: Option<LocalParakeetConfig>,
+    #[serde(default, rename = "local-gigaam")]
+    pub local_gigaam: Option<LocalGigaamConfig>,
     #[serde(default, rename = "asr-sidecar", alias = "asr", alias = "vibevoice")]
     pub asr_sidecar: Option<AsrSidecarConfig>,
     #[serde(default, rename = "openai-compatible-realtime")]
@@ -1184,6 +1186,28 @@ pub struct LocalParakeetConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalGigaamConfig {
+    /// Base URL of the GigaAM sidecar (`contrib/asr-sidecars/gigaam/`): the
+    /// backend posts to `{url}/transcribe` and dials `ws://{url}/stream`.
+    #[serde(default = "default_local_gigaam_url")]
+    pub url: String,
+    /// Model the sidecar serves (`v4_rnnt` by default; requests carry it so
+    /// a sidecar on another model refuses).
+    #[serde(default = "default_local_gigaam_model")]
+    pub model: String,
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+pub(crate) fn default_local_gigaam_url() -> String {
+    "http://127.0.0.1:8767".to_string()
+}
+
+pub(crate) fn default_local_gigaam_model() -> String {
+    "v4_rnnt".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AsrSidecarConfig {
     #[serde(default = "default_asr_sidecar_url")]
     pub url: String,
@@ -2111,6 +2135,11 @@ const BACKEND_NAMES: &[BackendName] = &[
         kind: BackendNameKind::Stub,
         takes_upload_format: false,
     },
+    BackendName {
+        name: "local-gigaam",
+        kind: BackendNameKind::Primary,
+        takes_upload_format: false,
+    },
 ];
 
 /// Upper bound for `[recording] max_duration_minutes`: 36 hours, under the
@@ -2319,6 +2348,11 @@ impl Config {
                             .to_string(),
                     });
                 }
+            }
+            "local-gigaam" => {
+                // No prerequisites: an absent section falls back to the same
+                // defaults the factory builds with, and an explicitly empty
+                // model is refused by the sidecar itself, naming both models.
             }
             "asr-sidecar" | "asr" | "vibevoice" => {
                 let url = self
@@ -3555,6 +3589,9 @@ impl Config {
             /// do send the prompt and the message has to name which one the
             /// user is on.
             OpenAiRealtimePromptless { model: String },
+            /// `local-gigaam`: the RNNT decoder takes no prompt, so both
+            /// keys are inert on the wire to the sidecar.
+            Gigaam,
         }
 
         let mut warnings = Vec::new();
@@ -3568,6 +3605,7 @@ impl Config {
                 channel: self.deepgram_hint_channel(),
             },
             "openai-compatible-realtime" => InertPromptCase::Lemonade,
+            "local-gigaam" => InertPromptCase::Gigaam,
             "openai-realtime" => {
                 let model = self.openai_realtime_model();
                 if !openai_model_supports_prompt(&model) {
@@ -3677,6 +3715,12 @@ impl Config {
                          [openai] model to gpt-live-transcribe or gpt-4o-transcribe to send it, \
                          or to a backend that always does (groq, openai, asr-sidecar)."
                     ),
+                    InertPromptCase::Gigaam => format!(
+                        "[general] prompt is ignored with backend = \"{backend}\": the RNNT \
+                         decoder takes no prompt, so the hint is dropped before the request is \
+                         built and nothing reaches the model. Switch to a backend that sends \
+                         it (groq, openai, asr-sidecar) to use a prompt."
+                    ),
                 },
             });
         }
@@ -3726,6 +3770,12 @@ impl Config {
                      prompt, and gpt-realtime-whisper takes no prompt, so they reach nothing. \
                      Switch [openai] model to gpt-live-transcribe or gpt-4o-transcribe, or to a \
                      backend that always sends the prompt (groq, openai, asr-sidecar)."
+                )),
+                InertPromptCase::Gigaam => Some(format!(
+                    "[general] vocabulary is ignored with backend = \"{backend}\": the {terms} \
+                     term(s) are folded into the transcription prompt, and the RNNT decoder \
+                     takes no prompt, so they reach nothing. Switch to a backend that sends \
+                     the prompt (groq, openai, asr-sidecar)."
                 )),
             };
             if let Some(message) = message {
@@ -4882,6 +4932,11 @@ mod tests {
             local_whisper: None,
             local_vosk: None,
             local_parakeet: None,
+            local_gigaam: Some(LocalGigaamConfig {
+                url: crate::config::types::default_local_gigaam_url(),
+                model: "v4_rnnt".to_string(),
+                api_key: None,
+            }),
             asr_sidecar: None,
             openai_compatible_realtime: Some(OpenAiCompatibleRealtimeConfig {
                 url: "ws://localhost:1234/realtime".to_string(),
@@ -6377,11 +6432,12 @@ mod tests {
     /// they transcribe for real, and the prompt is dropped on the way to the
     /// wire. `local-vosk`/`local-parakeet` also answer false but transcribe
     /// nothing, so they are deliberately absent.
-    const PROMPTLESS_BACKENDS: [&str; 4] = [
+    const PROMPTLESS_BACKENDS: [&str; 5] = [
         "deepgram",
         "deepgram-streaming",
         "openai-realtime",
         "openai-compatible-realtime",
+        "local-gigaam",
     ];
 
     /// A config on `backend` with a prompt and a vocabulary that both have
@@ -6440,6 +6496,7 @@ mod tests {
             // another backend entirely.
             "openai-realtime" => &["gpt-live-transcribe", "gpt-4o-transcribe", "groq"],
             "openai-compatible-realtime" => &["groq"],
+            "local-gigaam" => &["groq", "openai", "asr-sidecar"],
             other => panic!(
                 "backend {other} warns that [general] prompt is ignored, but this assertion does \
                  not know what it should offer instead. Add the shape here rather than letting a \
@@ -7084,6 +7141,17 @@ mod tests {
                     )
                     .expect("the same values validatable_config carries"),
                 ),
+            },
+            // RNNT takes no prompt channel: the hint is dropped on the way
+            // to the wire, so the gate must warn.
+            SendsPromptCase {
+                name: "local-gigaam",
+                model: "v4_rnnt",
+                backend: Box::new(crate::transcription::local_gigaam::GigaamBackend::new(
+                    "http://127.0.0.1:8767".to_string(),
+                    "v4_rnnt".to_string(),
+                    None,
+                )),
             },
         ];
         // The aliases are names `validate()` routes too, so the gate has to

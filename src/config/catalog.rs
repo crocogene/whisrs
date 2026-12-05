@@ -149,6 +149,7 @@ pub const BACKENDS: &[Entry] = &[
         "a realtime server of your own (Lemonade, llama.cpp)",
     ),
     ("local-whisper", "whisper.cpp on this machine, offline"),
+    ("local-gigaam", "GigaAM v4 on this machine, offline, CPU streaming"),
     (
         "asr-sidecar",
         "an HTTP ASR server of your own, or OpenRouter",
@@ -171,6 +172,7 @@ pub const RECORDING_BACKENDS: &[Entry] = &[
         "an HTTP ASR server of your own, or OpenRouter",
     ),
     ("local-whisper", "whisper.cpp on this machine, offline"),
+    ("local-gigaam", "the GigaAM sidecar, segments timed by its VAD"),
 ];
 
 /// The backends that only stream live audio.

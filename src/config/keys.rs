@@ -68,6 +68,13 @@ pub fn key_summary_from(config: &Config, env: impl Fn(&str) -> Option<String>) -
         "local-whisper" | "local" | "local-vosk" | "local-parakeet" => {
             return KeySummary::NotNeeded;
         }
+        "local-gigaam" => (
+            "WHISRS_GIGAAM_API_KEY",
+            config
+                .local_gigaam
+                .as_ref()
+                .and_then(|g| g.api_key.as_deref()),
+        ),
         "openai-compatible-realtime" => {
             return match config
                 .openai_compatible_realtime
