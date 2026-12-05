@@ -63,6 +63,8 @@ loses the words around it, which costs accuracy, so a sidecar should return
 
 ## Implementations
 
+- [`gigaam`](gigaam/): Sber GigaAM (`v4_rnnt` ru-en by default, GigaAM VAD
+  for long form) in a Python server (`server.py`), CPU-friendly.
 - [`moonshine`](moonshine/): Useful Sensors Moonshine in a Python server
   (`server.py`), English only.
 - [`nemo-speech`](nemo-speech/): NVIDIA Nemotron 3.5 ASR Streaming and
@@ -83,6 +85,7 @@ loses the words around it, which costs accuracy, so a sidecar should return
 
 | Sidecar | Default model | Best for |
 |---|---|---|
+| `gigaam` | `v4_rnnt` | Russian/English CPU dictation and recordings, VAD long form |
 | `moonshine` | `UsefulSensors/moonshine-base` | Fast lightweight English dictation |
 | `nemo-speech` | the loaded model (`model = ""`) | Live and batch dictation and recordings on CPU, no Python |
 | `parakeet` | `nvidia/parakeet-tdt-0.6b-v3` | High-quality local GPU dictation |

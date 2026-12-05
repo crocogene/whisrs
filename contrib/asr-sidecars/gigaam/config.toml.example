@@ -1,0 +1,7 @@
+[general]
+backend = "asr-sidecar"
+language = "auto"
+
+[asr-sidecar]
+url = "http://127.0.0.1:8767/transcribe"
+model = "v4_rnnt"

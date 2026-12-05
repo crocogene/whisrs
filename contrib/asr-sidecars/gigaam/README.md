@@ -1,0 +1,106 @@
+# GigaAM ASR sidecar
+
+This helper exposes [GigaAM](https://github.com/salute-developers/GigaAM) —
+Sber's open-source acoustic models — as the local HTTP endpoint expected by
+whisrs:
+
+```text
+POST http://127.0.0.1:8767/transcribe
+```
+
+The default model is `v4_rnnt` (Russian and English), served through the
+`e2e` head: punctuated and capitalized text suited for dictation. The GigaAM
+VAD model segments long audio, so recordings of any length transcribe in
+batches with segment and word timings.
+
+The sidecar runs on CPU by default. PyTorch wheels are self-contained, so no
+distribution packages are needed beyond Python, `ffmpeg` and a C
+toolchain-free pip.
+
+## Requirements
+
+- Python 3.10+ (3.12+ recommended; the rten runtime planned for this sidecar
+  needs 3.12+)
+- `ffmpeg` on `PATH` (GigaAM decodes all audio through it)
+- PyTorch (CPU wheels are fine)
+
+## Install
+
+Create an isolated Python environment:
+
+```bash
+cd contrib/asr-sidecars/gigaam
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Then install the `gigaam` package itself **without its dependencies** — its
+metadata pins `onnxruntime`, which this torch-mode sidecar never imports
+(only `gigaam.onnx_utils` does):
+
+```bash
+pip install --no-deps "gigaam @ git+https://github.com/salute-developers/GigaAM"
+```
+
+On the first start the model checkpoints download from the GigaAM CDN into
+`~/.cache/gigaam` — roughly 500 MB for `v4_rnnt`, its two sentencepiece
+tokenizers and the VAD model — each verified by checksum.
+
+## Run
+
+```bash
+python server.py
+```
+
+Useful options (env vars in parentheses):
+
+```bash
+python server.py \
+  --host 127.0.0.1 \        # GIGAAM_HOST
+  --port 8767 \             # GIGAAM_PORT
+  --model v4_rnnt \         # GIGAAM_MODEL  (or multilingual_v2_rnnt, v2_rnnt, a fine-tuned .ckpt path, ...)
+  --head e2e \              # GIGAAM_HEAD   (e2e = punctuated, raw = verbatim; dual-head models only)
+  --device cpu \            # GIGAAM_DEVICE (cpu, cuda:0, ...)
+  --batch-size 16 \         # GIGAAM_BATCH_SIZE (long-form frame recognizer)
+  --no-vad                  # GIGAAM_VAD=0  (skip VAD; refuses audio over 30 s)
+```
+
+`GET /health` reports what is loaded.
+
+## Use with whisrs
+
+Batch dictation and recordings work today through the generic sidecar
+backend:
+
+```toml
+[general]
+backend = "asr-sidecar"
+
+[asr-sidecar]
+url = "http://127.0.0.1:8767/transcribe"
+model = "v4_rnnt"
+```
+
+A first-class streaming `local-gigaam` backend (GigaAM VAD + `v4_rnnt`
+streaming over a WebSocket, so partial dictation results arrive while you
+speak) is being built on top of this sidecar.
+
+## Notes
+
+- `hotwords`/`prompt` are accepted per the sidecar contract but ignored:
+  GigaAM's RNNT decoder has no hotword biasing.
+- `language` is passed to the dual-head models (they accept it; the current
+  `v4_rnnt` is ru-en and the setting is a no-op there). Single-head models
+  never see it.
+- The `e2e` head emits punctuated, capitalized text; `raw` emits the
+  verbatim decoding. Pick with `--head`.
+- `v4_rnnt` decodes whole audio under 30 s in one pass. Longer audio always
+  goes through the VAD long-form path (`--no-vad` disables it and such
+  requests are refused).
+- CPU speed: the first request is slow while PyTorch warms up; expect
+  roughly real-time transcription of dictation-length audio on a modern
+  x86-64 machine. `torch.set_num_threads` follows your core count.
+- The models are MIT-licensed like the GigaAM repository; check the
+  [GigaAM releases](https://github.com/salute-developers/GigaAM) and the
+  Hugging Face model cards for anything you serve commercially.
