@@ -63,7 +63,9 @@ python server.py \
   --head e2e \              # GIGAAM_HEAD   (e2e = punctuated, raw = verbatim; dual-head models only)
   --device cpu \            # GIGAAM_DEVICE (cpu, cuda:0, ...)
   --batch-size 16 \         # GIGAAM_BATCH_SIZE (long-form frame recognizer)
-  --no-vad                  # GIGAAM_VAD=0  (skip VAD; refuses audio over 30 s)
+  --future-context-ms 320 \ # GIGAAM_FUTURE_CONTEXT_MS (160/320/640; streaming lookahead)
+  --utterance-silence-ms 480 \ # GIGAAM_UTTERANCE_SILENCE_MS (stream endpointing)
+  --no-vad                  # GIGAAM_VAD=0  (skip VAD; batch refuses audio over 30 s, no /stream)
 ```
 
 `GET /health` reports what is loaded.
@@ -85,6 +87,35 @@ model = "v4_rnnt"
 A first-class streaming `local-gigaam` backend (GigaAM VAD + `v4_rnnt`
 streaming over a WebSocket, so partial dictation results arrive while you
 speak) is being built on top of this sidecar.
+
+### Streaming
+
+`ws://127.0.0.1:8767/stream` turns one live audio stream into utterance
+texts. The client sends binary frames of little-endian i16 PCM, 16 kHz mono
+— exactly what whisrs captures — plus JSON text control frames:
+
+- `{"type": "flush"}`: end the utterance now and publish its text
+- `{"type": "end"}`: publish and close
+
+The server answers with JSON events:
+
+- `ready` — stream accepted; carries `model`, `future_context_ms`,
+  `utterance_silence_ms`
+- `speech_start` — the level gate saw speech begin
+- `partial` — `text` is the utterance decoded so far (grows word by word;
+  the streaming `v4_rnnt` decodes with `--future-context-ms` lookahead)
+- `final` — `text` is one complete utterance; sent when the GigaAM VAD sees
+  `--utterance-silence-ms` of trailing silence (utterances split there), on
+  `flush`, or on `end`. Empties are never sent.
+- `error` — `message` explains, the socket closes
+
+A stream feeds the shared model, so requests are serialized server-side;
+one dictation stream at a time is the intended use. Try it without whisrs:
+
+```bash
+python ws_client.py --file example.wav            # as fast as it decodes
+python ws_client.py --file example.wav --realtime # wall-clock pace
+```
 
 ## Notes
 

@@ -22,6 +22,7 @@ does not need them installed.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import tempfile
@@ -29,7 +30,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket
+
+from engine import StreamEngine
 
 logger = logging.getLogger("gigaam-sidecar")
 
@@ -60,6 +63,8 @@ class GigaamSidecar:
         vad: bool,
         batch_size: int,
         download_root: Optional[str],
+        future_context_ms: Optional[int] = None,
+        utterance_silence_ms: int = 480,
     ) -> None:
         import torch  # noqa: PLC0415 - deferred so tests can import the module
 
@@ -70,6 +75,9 @@ class GigaamSidecar:
         self.head = head
         self.vad = vad
         self.batch_size = batch_size
+        self.future_context_ms = future_context_ms
+        self.utterance_silence_ms = utterance_silence_ms
+        self.gigaam = gigaam
 
         device_obj = torch.device(device or "cpu")
         self.asr = gigaam.load_model(
@@ -77,6 +85,15 @@ class GigaamSidecar:
             device=device_obj,
             download_root=download_root,
         )
+        # Streaming shares the batch model's weights (the encoder is
+        # stateless in eval mode; per-stream state lives in a thin
+        # `GigaAMStreaming` wrapper), so one copy of the checkpoints serves
+        # both endpoints. Each stream gets its own wrapper for isolation.
+        self.vad_model: Optional[Any] = None
+        if vad:
+            self.vad_model = gigaam.load_model(
+                "vad", device=device_obj, download_root=download_root
+            )
         self.heads = sorted(getattr(self.asr, "heads", {}).keys()) or None
         if self.heads and head not in self.heads:
             raise ValueError(
@@ -88,6 +105,22 @@ class GigaamSidecar:
         # Only the dual-head models' `transcribe` takes a `language` argument;
         # `transcribe_longform` accepts one for every model.
         return self.heads is not None
+
+    def make_stream_engine(self) -> StreamEngine:
+        """A fresh `StreamEngine` for one live stream, sharing the models."""
+        if self.vad_model is None:
+            raise HTTPException(
+                status_code=400,
+                detail="the sidecar runs with --no-vad; streaming needs the VAD",
+            )
+        stream = self.gigaam.GigaAMStreaming(
+            self.asr, self.future_context_ms, None, False
+        )
+        return StreamEngine(
+            stream,
+            self.vad_model,
+            utterance_silence_ms=self.utterance_silence_ms,
+        )
 
     def transcribe(
         self, audio_path: Path, language: Optional[str], word_timestamps: bool = False
@@ -191,12 +224,20 @@ def build_transcription_response(
 
 
 def create_app(sidecar: GigaamSidecar) -> FastAPI:
+    import asyncio  # noqa: PLC0415
+
+    import anyio  # noqa: PLC0415
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.sidecar = sidecar
         yield
 
     app = FastAPI(title="whisrs GigaAM ASR sidecar", lifespan=lifespan)
+
+    # Model inference serializes across connections: one shared encoder,
+    # one GIL-bound Python at a time.
+    infer_lock = asyncio.Lock()
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -206,7 +247,64 @@ def create_app(sidecar: GigaamSidecar) -> FastAPI:
             "head": sidecar.head,
             "device": sidecar.device,
             "vad": sidecar.vad,
+            "stream": sidecar.vad_model is not None,
+            "future_context_ms": sidecar.future_context_ms,
         }
+
+    async def _run(func: Any, *args: Any) -> Any:
+        async with infer_lock:
+            return await anyio.to_thread.run_sync(func, *args)
+
+    @app.websocket("/stream")
+    async def stream(websocket: WebSocket) -> None:
+        await websocket.accept()
+        if sidecar.vad_model is None:
+            await websocket.close(code=1011, reason="sidecar runs with --no-vad")
+            return
+        engine = sidecar.make_stream_engine()
+        await websocket.send_json(
+            {
+                "type": "ready",
+                "model": sidecar.model_name,
+                "future_context_ms": sidecar.future_context_ms,
+                "utterance_silence_ms": sidecar.utterance_silence_ms,
+            }
+        )
+        try:
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    return
+                events: list[dict[str, Any]] = []
+                close = False
+                if (data := message.get("bytes")) is not None:
+                    events = await _run(engine.feed, data)
+                elif (text := message.get("text")) is not None:
+                    control = json.loads(text)
+                    kind = control.get("type")
+                    if kind in ("flush", "end"):
+                        final = await _run(engine.flush)
+                        # A fresh engine has nothing to publish.
+                        events = [final] if final["text"] else []
+                        close = kind == "end"
+                    else:
+                        events = [
+                            {"type": "error", "message": f"unknown control {kind!r}"}
+                        ]
+                for event in events:
+                    await websocket.send_json(event)
+                if close:
+                    await websocket.close()
+                    return
+        except Exception as exc:  # noqa: BLE001 - the client sees the reason
+            logger.exception("stream failed")
+            try:
+                await websocket.send_json({"type": "error", "message": str(exc)})
+                await websocket.close(code=1011)
+            except Exception:  # noqa: BLE001 - socket may already be gone
+                pass
+        finally:
+            engine.reset()
 
     @app.post("/transcribe")
     async def transcribe(
@@ -290,6 +388,20 @@ def main() -> None:
         default=os.getenv("GIGAAM_DOWNLOAD_ROOT"),
         help="where gigaam stores checkpoints (default ~/.cache/gigaam)",
     )
+    parser.add_argument(
+        "--future-context-ms",
+        type=int,
+        default=int(os.getenv("GIGAAM_FUTURE_CONTEXT_MS", "320")),
+        choices=[160, 320, 640],
+        help="streaming lookahead the model trades latency for accuracy with "
+        "(default 320; 160 is fastest, 640 most accurate)",
+    )
+    parser.add_argument(
+        "--utterance-silence-ms",
+        type=int,
+        default=int(os.getenv("GIGAAM_UTTERANCE_SILENCE_MS", "480")),
+        help="trailing VAD silence that ends one streamed utterance (default 480)",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=os.getenv("GIGAAM_LOGLEVEL", "INFO").upper())
@@ -303,13 +415,17 @@ def main() -> None:
         vad=not args.no_vad,
         batch_size=args.batch_size,
         download_root=args.download_root,
+        future_context_ms=args.future_context_ms,
+        utterance_silence_ms=args.utterance_silence_ms,
     )
     logger.info(
-        "serving %s (head=%s, device=%s, vad=%s) on %s:%d",
+        "serving %s (head=%s, device=%s, vad=%s, stream future_context=%sms) "
+        "on %s:%d",
         sidecar.model_name,
         sidecar.head,
         sidecar.device,
         sidecar.vad,
+        sidecar.future_context_ms,
         args.host,
         args.port,
     )

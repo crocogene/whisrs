@@ -6,6 +6,10 @@ crates/*/Cargo.lock
 # Local test data
 /fixtures/
 
+# Python sidecars
+__pycache__/
+*.pyc
+
 # Docs: only these pages are tracked
 /docs/*
 !/docs/agents.md
