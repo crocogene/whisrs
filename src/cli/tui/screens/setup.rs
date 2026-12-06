@@ -221,8 +221,8 @@ pub struct Downloading {
     /// The backend the model belongs to.
     kind: DownloadKind,
     /// The model paths and picks before it, put back when the download
-    /// does not finish.
-    before: (Option<Value>, usize, usize),
+    /// does not finish: whisper's and GigaAM's path, then the two picks.
+    before: (Option<Value>, Option<Value>, usize, usize),
     /// Started by `Enter`: the wizard goes on once it is done.
     go_on: bool,
 }
