@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crate::catalog::GigaamModel;
+use crate::config::catalog::GigaamModel;
 use crate::transcription::gigaam::skeleton;
 
 use super::model::{next_id, DownloadError};
@@ -216,7 +216,7 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
-    use crate::catalog::GigaamModel;
+    use crate::config::catalog::GigaamModel;
 
     /// A model with tiny weights, so the tests stay cheap.
     fn model() -> GigaamModel {

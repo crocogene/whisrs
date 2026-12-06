@@ -524,8 +524,7 @@ fn gigaam_bundle(config: &Config) -> Model {
         .as_ref()
         .map(|g| g.model_path.clone())
         .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(crate::config::types::default_local_gigaam_model_path);
+        .unwrap_or_else(|| PathBuf::from(crate::config::types::default_local_gigaam_model_path()));
     for model in catalog::GIGAAM_MODELS {
         if gigaam::has_bundle(&dir, model) {
             return Model::Gigaam(model.bytes());
