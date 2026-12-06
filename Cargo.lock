@@ -4559,6 +4559,7 @@ dependencies = [
  "ksni",
  "libc",
  "notify-rust",
+ "num-complex",
  "ogg",
  "png",
  "prompt-echo",

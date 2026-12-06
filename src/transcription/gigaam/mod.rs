@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use rten::Model;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
@@ -266,7 +267,7 @@ impl TranscriptionBackend for GigaamBackend {
             let mut stream = Stream::new(&models);
             feed_i16(&mut stream, &samples);
             stream.flush();
-            stream.published.clone()
+            stream.text()
         })
         .await
         .map_err(|e| anyhow::anyhow!("GigaAM task failed: {e}"))?;
@@ -291,7 +292,7 @@ impl TranscriptionBackend for GigaamBackend {
                 let mut stream = Stream::new(&models);
                 feed_i16(&mut stream, &samples[from..to.min(samples.len())]);
                 stream.flush();
-                let text = stream.published.trim().to_string();
+                let text = stream.text().trim().to_string();
                 if text.is_empty() {
                     continue;
                 }
@@ -454,7 +455,7 @@ mod tests {
             stream.feed(chunk);
         }
         stream.flush();
-        assert_eq!(stream.published.trim(), golden.text, "streaming text mismatch");
+        assert_eq!(stream.text().trim(), golden.text, "streaming text mismatch");
     }
 
     /// The VAD probabilities against the numpy reference's output.

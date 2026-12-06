@@ -14,6 +14,8 @@ use anyhow::bail;
 use rten::{Model, Value, ValueOrView, ValueView};
 
 use super::bundle::{ModelJson, TensorSchema};
+use tracing::warn;
+use tracing::warn;
 
 const SAMPLE_RATE: usize = 16_000;
 
@@ -91,6 +93,24 @@ fn zeros(schema: &[TensorSchema]) -> Vec<Vec<f32>> {
         .collect()
 }
 
+/// Collect model inputs, warning and aborting on the first bad one (an
+/// unusable input makes the whole run pointless anyway).
+fn inputs_vec(
+    items: Vec<anyhow::Result<(rten::NodeId, ValueOrView)>>,
+) -> Option<Vec<(rten::NodeId, ValueOrView)>> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match item {
+            Ok(pair) => out.push(pair),
+            Err(e) => {
+                warn!("GigaAM input: {e}");
+                return None;
+            }
+        }
+    }
+    Some(out)
+}
+
 fn schema_shape(schema: &[TensorSchema], i: usize) -> Vec<usize> {
     schema[i].shape.iter().map(|&d| d.max(0) as usize).collect()
 }
@@ -110,6 +130,10 @@ pub struct Models {
     pub joint: Model,
     /// The head this instance serves (`e2e` unless there is only `raw`).
     pub head_name: String,
+    /// Mel front end for the ASR preprocessor.
+    pub mel: super::mel::MelFrontend,
+    /// Mel front end for the VAD preprocessor (same recipe, own filterbank).
+    pub vad_mel: super::mel::MelFrontend,
 }
 
 impl Models {
@@ -138,6 +162,8 @@ impl Models {
             decoder: load_model(dir, &json.files.decoder[&head_name])?,
             joint: load_model(dir, &json.files.joint[&head_name])?,
             head_name,
+            mel: super::mel::MelFrontend::new(&json.mel),
+            vad_mel: super::mel::MelFrontend::new(&json.vad.mel),
             json,
             dir: dir.to_path_buf(),
         })
@@ -224,6 +250,11 @@ impl Stream {
 
     pub fn reset(&mut self) {
         *self = Self::new(&self.models);
+    }
+
+    /// The settled text so far (`Partial` deltas excluded).
+    pub fn text(&self) -> String {
+        self.published.clone()
     }
 
     /// Feed one little-endian i16 PCM packet; returns the events to send.
@@ -327,19 +358,22 @@ impl Stream {
         }
 
         let frontend = &models.frontend;
-        let mut inputs: Vec<(rten::NodeId, ValueOrView)> = Vec::with_capacity(6);
-        if let Ok(pair) = f32_input(frontend, "features", &[1, n_mels, frames], &mel) {
-            inputs.push(pair);
-        }
-        if let Ok(pair) = i32_input(frontend, "feature_lengths", &[1], &[true_count as i32]) {
-            inputs.push(pair);
-        }
+        let mut input_specs: Vec<anyhow::Result<(rten::NodeId, ValueOrView)>> =
+            Vec::with_capacity(2 + self.front.len());
+        input_specs.push(f32_input(frontend, "features", &[1, n_mels, frames], &mel));
+        input_specs.push(i32_input(
+            frontend,
+            "feature_lengths",
+            &[1],
+            &[true_count as i32],
+        ));
         for (i, state) in self.front.iter().enumerate() {
             let shape = schema_shape(&models.json.frontend_states, i);
-            if let Ok(pair) = f32_input(frontend, &format!("front_{i}"), &shape, state) {
-                inputs.push(pair);
-            }
+            input_specs.push(f32_input(frontend, &format!("front_{i}"), &shape, state));
         }
+        let Some(inputs) = inputs_vec(input_specs) else {
+            return;
+        };
         let ids = output_ids(frontend);
         let Ok(outputs) = frontend.run(inputs, &ids, None) else {
             warn!("GigaAM frontend run failed");
@@ -378,27 +412,24 @@ impl Stream {
         }
 
         let step = &models.step;
-        let mut inputs: Vec<(rten::NodeId, ValueOrView)> = Vec::with_capacity(4 + self.caches.len());
-        if let Ok(pair) =
-            f32_input(step, "features", &[1, enc_dim, enc_frames], &pre_encoded)
-        {
-            inputs.push(pair);
-        }
-        if let Ok(pair) = i32_input(step, "feature_lengths", &[1], &[enc_len as i32]) {
-            inputs.push(pair);
-        }
-        if let Ok(pair) = i32_input(step, "position", &[1], &[self.position]) {
-            inputs.push(pair);
-        }
-        if let Ok(pair) = i32_input(step, "cache_valid", &[1], &[self.cache_valid]) {
-            inputs.push(pair);
-        }
+        let mut input_specs: Vec<anyhow::Result<(rten::NodeId, ValueOrView)>> =
+            Vec::with_capacity(4 + self.caches.len());
+        input_specs.push(f32_input(
+            step,
+            "features",
+            &[1, enc_dim, enc_frames],
+            &pre_encoded,
+        ));
+        input_specs.push(i32_input(step, "feature_lengths", &[1], &[enc_len as i32]));
+        input_specs.push(i32_input(step, "position", &[1], &[self.position]));
+        input_specs.push(i32_input(step, "cache_valid", &[1], &[self.cache_valid]));
         for (i, cache) in self.caches.iter().enumerate() {
             let shape = schema_shape(&models.json.step_states, i);
-            if let Ok(pair) = f32_input(step, &format!("cache_{i}"), &shape, cache) {
-                inputs.push(pair);
-            }
+            input_specs.push(f32_input(step, &format!("cache_{i}"), &shape, cache));
         }
+        let Some(inputs) = inputs_vec(input_specs) else {
+            return;
+        };
         let ids = output_ids(step);
         let Ok(outputs) = step.run(inputs, &ids, None) else {
             warn!("GigaAM step run failed");
@@ -473,16 +504,14 @@ impl Stream {
                             (vec![blank as i32], (state.clone(), state))
                         }
                     };
-                let mut inputs: Vec<(rten::NodeId, ValueOrView)> = Vec::with_capacity(3);
-                if let Ok(pair) = i32_input(decoder, "x", &[1, 1], &label) {
-                    inputs.push(pair);
-                }
-                if let Ok(pair) = f32_input(decoder, "hi", &[1, layers, pred_hidden], &hidden.0) {
-                    inputs.push(pair);
-                }
-                if let Ok(pair) = f32_input(decoder, "ci", &[1, layers, pred_hidden], &hidden.1) {
-                    inputs.push(pair);
-                }
+                let input_specs: Vec<anyhow::Result<(rten::NodeId, ValueOrView)>> = vec![
+                    i32_input(decoder, "x", &[1, 1], &label),
+                    f32_input(decoder, "hi", &[1, layers, pred_hidden], &hidden.0),
+                    f32_input(decoder, "ci", &[1, layers, pred_hidden], &hidden.1),
+                ];
+                let Some(inputs) = inputs_vec(input_specs) else {
+                    return;
+                };
                 let ids = output_ids(decoder);
                 let Ok(outputs) = decoder.run(inputs, &ids, None) else {
                     warn!("GigaAM decoder run failed");
@@ -520,13 +549,13 @@ impl Stream {
             // data, reinterpreted.
             frame_buf.copy_from_slice(&encoded[t * dim..(t + 1) * dim]);
             pred_buf.copy_from_slice(&prediction[..pred_hidden]);
-            let mut inputs: Vec<(rten::NodeId, ValueOrView)> = Vec::with_capacity(2);
-            if let Ok(pair) = f32_input(joint, "enc", &[1, dim, 1], &frame_buf) {
-                inputs.push(pair);
-            }
-            if let Ok(pair) = f32_input(joint, "dec", &[1, pred_hidden, 1], &pred_buf) {
-                inputs.push(pair);
-            }
+            let input_specs: Vec<anyhow::Result<(rten::NodeId, ValueOrView)>> = vec![
+                f32_input(joint, "enc", &[1, dim, 1], &frame_buf),
+                f32_input(joint, "dec", &[1, pred_hidden, 1], &pred_buf),
+            ];
+            let Some(inputs) = inputs_vec(input_specs) else {
+                return;
+            };
             let ids = output_ids(joint);
             let Ok(outputs) = joint.run(inputs, &ids, None) else {
                 warn!("GigaAM joint run failed");
@@ -613,13 +642,13 @@ impl Stream {
         let count = (frames - 1) * vad_mel.hop_length + vad_mel.n_fft;
         let feats = vad_mel.compute(&self.recent[..count]);
         let vad = &models.vad;
-        let mut inputs: Vec<(rten::NodeId, ValueOrView)> = Vec::with_capacity(2);
-        if let Ok(pair) = f32_input(vad, "features", &[1, vad_mel.n_mels, frames], &feats) {
-            inputs.push(pair);
-        }
-        if let Ok(pair) = i32_input(vad, "lengths", &[1], &[frames as i32]) {
-            inputs.push(pair);
-        }
+        let inputs = inputs_vec(vec![
+            f32_input(vad, "features", &[1, vad_mel.n_mels, frames], &feats),
+            i32_input(vad, "lengths", &[1], &[frames as i32]),
+        ]);
+        let Some(inputs) = inputs else {
+            return 0.0;
+        };
         let ids = output_ids(vad);
         let Ok(outputs) = vad.run(inputs, &ids, None) else {
             return 0.0;

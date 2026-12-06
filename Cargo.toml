@@ -63,7 +63,7 @@ local-whisper = ["dep:whisper-rs"]
 # `local-gigaam`: GigaAM v4_rnnt through RTen (pure Rust, no onnxruntime).
 # The graphs are exported once with contrib/gigaam/export.py and pointed at
 # via [local-gigaam] model_path.
-gigaam-rten = ["dep:rten", "dep:rustfft"]
+gigaam-rten = ["dep:rten", "dep:rustfft", "dep:num-complex"]
 tray = ["dep:ksni", "dep:png"]
 overlay = ["dep:smithay-client-toolkit", "dep:wayland-client", "dep:tiny-skia", "dep:fontdue", "dep:zbus"]
 hooks = ["dep:zbus"]
@@ -150,6 +150,7 @@ x11rb = { version = "0.13", features = ["randr", "shape"] }
 # runtime (feature `gigaam-rten`).
 rten = { version = "0.28", optional = true }
 rustfft = { version = "6.4", optional = true }
+num-complex = { version = "0.4", optional = true }
 zbus = { version = "5", optional = true }
 
 [dependencies.ksni]

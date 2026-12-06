@@ -7,7 +7,8 @@
 //! decoder's per-frame argmax absorbs it). The goldens in
 //! `tests/fixtures/gigaam/` pin the exact values the Rust FFT produces.
 
-use rustfft::{Complex, FftPlanner};
+use num_complex::Complex;
+use rustfft::FftPlanner;
 
 use super::bundle::MelConfig;
 
