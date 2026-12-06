@@ -7165,13 +7165,10 @@ mod tests {
         cases.push(SendsPromptCase {
             name: "local-gigaam",
             model: "v4_rnnt",
-            backend: Box::new(
-                crate::transcription::gigaam::GigaamBackend::new(
-                    &crate::config::types::default_local_gigaam_model_path(),
-                    None,
-                )
-                .expect("new() defers loading; no bundle needed here"),
-            ),
+            backend: Box::new(crate::transcription::gigaam::GigaamBackend::new(
+                &crate::config::types::default_local_gigaam_model_path(),
+                None,
+            )),
         });
         // The aliases are names `validate()` routes too, so the gate has to
         // answer for them as well — `asr`/`vibevoice` reach the sidecar and

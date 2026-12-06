@@ -15,7 +15,6 @@ use rten::{Model, Value, ValueOrView, ValueView};
 
 use super::bundle::{ModelJson, TensorSchema};
 use tracing::warn;
-use tracing::warn;
 
 const SAMPLE_RATE: usize = 16_000;
 
@@ -91,6 +90,32 @@ fn zeros(schema: &[TensorSchema]) -> Vec<Vec<f32>> {
             vec![0f32; len]
         })
         .collect()
+}
+
+/// An f32 input view for `shape`, or an error naming it.
+fn f32_input(
+    model: &Model,
+    name: &str,
+    shape: &[usize],
+    data: &[f32],
+) -> anyhow::Result<(rten::NodeId, ValueOrView)> {
+    let id = model.node_id(name)?;
+    let view =
+        ValueView::from_shape(shape, data).map_err(|e| anyhow::anyhow!("input {name}: {e}"))?;
+    Ok((id, view.into()))
+}
+
+/// An i32 input view (ONNX `i64` inputs are passed as `i32`).
+fn i32_input(
+    model: &Model,
+    name: &str,
+    shape: &[usize],
+    data: &[i32],
+) -> anyhow::Result<(rten::NodeId, ValueOrView)> {
+    let id = model.node_id(name)?;
+    let view =
+        ValueView::from_shape(shape, data).map_err(|e| anyhow::anyhow!("input {name}: {e}"))?;
+    Ok((id, view.into()))
 }
 
 /// Collect model inputs, warning and aborting on the first bad one (an
@@ -502,7 +527,7 @@ impl Stream {
             if self.prediction.is_none() {
                 let (label, hidden): (Vec<i32>, (Vec<f32>, Vec<f32>)) =
                     match (self.previous, &self.hidden) {
-                        (Some(prev), Some((h, c))) => (vec![*prev as i32], (h.clone(), c.clone())),
+                        (Some(prev), Some((h, c))) => (vec![prev as i32], (h.clone(), c.clone())),
                         _ => {
                             let state = vec![0f32; layers * pred_hidden];
                             (vec![blank as i32], (state.clone(), state))
@@ -668,7 +693,7 @@ impl Stream {
             }
             steps += 1;
         }
-        steps as f32 * models.json.vad.step_sec * 1000.0
+        (steps as f64 * models.json.vad.step_sec * 1000.0) as f32
     }
 }
 

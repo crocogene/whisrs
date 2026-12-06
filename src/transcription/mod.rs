@@ -68,8 +68,8 @@ pub mod gigaam {
     //! Stub when the gigaam-rten feature is disabled.
     pub struct GigaamBackend;
     impl GigaamBackend {
-        pub fn new(_model_path: &str, _head: Option<&str>) -> anyhow::Result<Self> {
-            Ok(Self)
+        pub fn new(_model_path: &str, _head: Option<&str>) -> Self {
+            Self
         }
     }
     #[async_trait::async_trait]

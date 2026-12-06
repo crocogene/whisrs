@@ -38,29 +38,33 @@ pub struct GigaamBackend {
     /// `[local-gigaam] model_path`, kept for the recording cache identity.
     model_path: String,
     head: Option<String>,
-    /// Loaded on first use, not at startup: the graphs weigh ~1 GB.
-    models: std::sync::OnceLock<Arc<Models>>,
+    /// Loaded on first use, not at startup: the graphs weigh ~1 GB. The
+    /// load error is stored too, so a broken bundle fails every request
+    /// with the same message instead of re-attempting per call.
+    models: std::sync::OnceLock<Result<Arc<Models>, Arc<anyhow::Error>>>,
 }
 
 impl GigaamBackend {
-    pub fn new(model_path: &str, head: Option<&str>) -> anyhow::Result<Self> {
-        Ok(Self {
+    pub fn new(model_path: &str, head: Option<&str>) -> Self {
+        Self {
             model_path: model_path.to_string(),
             head: head.map(str::to_string),
             models: std::sync::OnceLock::new(),
-        })
+        }
     }
 
     fn models(&self) -> anyhow::Result<&Arc<Models>> {
-        self.models.get_or_try_init(|| {
-            Models::load(Path::new(&self.model_path), self.head.as_deref()).map_err(|e| {
+        self.models
+            .get_or_init(|| {
+                Models::load(Path::new(&self.model_path), self.head.as_deref()).map_err(Arc::new)
+            })
+            .map_err(|e| {
                 anyhow::anyhow!(
                     "GigaAM model bundle at {} unavailable: {e}. Export one with \
                      contrib/gigaam/export.py.",
                     self.model_path
                 )
             })
-        })
     }
 }
 
@@ -91,7 +95,7 @@ fn vad_speech_probs(models: &Models, wave: &[f32]) -> Vec<f32> {
     };
 
     let window_steps = (models.json.vad.window_sec * 16_000.0
-        / (models.json.vad.subsampling_factor * vad_mel.hop_length) as f64)
+        / (models.json.vad.subsampling_factor as usize * vad_mel.hop_length) as f64)
         .round() as usize;
     let window = window_steps * models.json.vad.subsampling_factor as usize;
     let (complete, tail_frames) = (frames / window, frames % window);
