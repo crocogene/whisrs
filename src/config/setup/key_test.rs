@@ -519,12 +519,14 @@ fn gigaam_bundle(config: &Config) -> Model {
     use crate::config::catalog;
     use crate::config::setup::gigaam;
 
-    let dir = config
-        .local_gigaam
-        .as_ref()
-        .map(|g| g.model_path.clone())
-        .filter(|p| !p.trim().is_empty())
-        .unwrap_or_else(|| PathBuf::from(crate::config::types::default_local_gigaam_model_path()));
+    let dir = PathBuf::from(
+        config
+            .local_gigaam
+            .as_ref()
+            .map(|g| g.model_path.clone())
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or_else(crate::config::types::default_local_gigaam_model_path),
+    );
     for model in catalog::GIGAAM_MODELS {
         if gigaam::has_bundle(&dir, model) {
             return Model::Gigaam(model.bytes());
