@@ -56,18 +56,6 @@ jobs:
       # test skips itself when the host lacks that layout, a third-party one
       # xkeyboard-config does not ship. The localectl test is skipped here,
       # since the runner's localectl may report no X11 layout.
-      # TEMPORARY: regenerate the TUI snapshots and the config reference the
-      # tests compare against, and upload them for the branch to commit.
-      - name: Regenerate snapshots and reference
-        run: WHISRS_UPDATE_SNAPSHOTS=1 WHISRS_UPDATE_DOCS=1 cargo test --locked
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tui-generated
-          path: |
-            src/cli/tui/snapshots/
-            docs/config-reference.md
-          retention-days: 3
-
       - name: Test
         run: cargo test --locked
 

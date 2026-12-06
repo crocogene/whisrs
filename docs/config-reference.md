@@ -19,7 +19,7 @@ Guide: [Batch and streaming backends](configuration.md#batch-and-streaming-backe
 | `audio_feedback` | bool | `false` | `true`, `false` | Tones when dictation starts, stops and is done. |
 | `audio_feedback_volume` | number | `0.5` | 0 to 1 | Volume of the tones. |
 | `tray` | bool | `true` | `true`, `false` | Show the tray icon. It needs a StatusNotifierItem tray host, such as waybar's tray module, KDE Plasma, or GNOME with the AppIndicator extension. Needs the `tray` build feature. |
-| `backend` | string | `groq` | `groq`, `deepgram-streaming`, `deepgram`, `openai-realtime`, `openai`, `openai-compatible-realtime`, `local-whisper`, `asr-sidecar`, `local-vosk` (coming soon), `local-parakeet` (coming soon) | The transcription backend. Its key or model is below. local-vosk and local-parakeet are not implemented yet; set their model_path in config.toml. |
+| `backend` | string | `groq` | `groq`, `deepgram-streaming`, `deepgram`, `openai-realtime`, `openai`, `openai-compatible-realtime`, `local-whisper`, `local-gigaam`, `asr-sidecar`, `local-vosk` (coming soon), `local-parakeet` (coming soon) | The transcription backend. Its key or model is below. local-vosk and local-parakeet are not implemented yet; set their model_path in config.toml. |
 | `vocabulary` | list | none | strings | Names and terms sent to the backend as a hint. With a vocabulary.txt, a changed list is written back there whole. |
 | `prompt` | string | unset | text | Free-form context for the backend: style, register. Local whisper sends it with every phrase, so write it in the language you dictate in. |
 | `remove_filler_words` | bool | `false` | `true`, `false` | Strip filler words (um, uh) from each dictation. |
@@ -64,16 +64,6 @@ Needs the `local-whisper` build feature.
 | `phrase_silence_ms` | integer (ms) | `400` | 0 to 10000 | The silence that ends a phrase with silence segmentation. Shorter types sooner, in smaller pieces; longer keeps a phrase together and types it later. |
 | `flash_attn` | bool | `false` | `true`, `false` | whisper.cpp flash attention. Only helps on some GPU builds. |
 
-## [local-gigaam]
-
-GigaAM v4_rnnt running in the daemon through RTen. The model directory comes from
-[contrib/gigaam/export.py](../contrib/gigaam/export.py).
-
-| Key | Type | Default | Values | Description |
-|---|---|---|---|---|
-| `model_path` | path | `~/.local/share/whisrs/gigaam-rten` | a directory | The exported bundle: the streaming graphs and `model.json`. |
-| `head` | string | `e2e` | `e2e`, `raw` | Which dual-head transcript to serve: `e2e` is punctuated, `raw` verbatim. Single-head exports ignore it. |
-
 ## [asr-sidecar]
 
 Guide: [ASR sidecar servers](configuration.md#asr-sidecar-servers).
@@ -83,6 +73,13 @@ Guide: [ASR sidecar servers](configuration.md#asr-sidecar-servers).
 | `url` | string | `http://127.0.0.1:8765/transcribe` | `http://127.0.0.1:8765/transcribe`, `https://openrouter.ai/api/v1/audio/transcriptions`, or another URL | The sidecar's transcription endpoint: a server of your own, or OpenRouter. |
 | `model` | string | `microsoft/VibeVoice-ASR-HF` | OpenRouter's models (whisrs config lists them), or your server's model name | The model name sent to the sidecar. Listed for OpenRouter, with the price of an hour of audio; a server of your own names its own. Left at the default on OpenRouter, openai/whisper-large-v3-turbo is sent. |
 | `api_key` | API key | unset | your key | The sidecar's bearer token: optional for a server of your own, OpenRouter needs it. WHISRS_ASR_SIDECAR_API_KEY wins over it. |
+
+## [local-gigaam]
+
+| Key | Type | Default | Values | Description |
+|---|---|---|---|---|
+| `model_path` | string | unset | text | Directory of the exported GigaAM bundle (graphs + model.json) from contrib/gigaam/export.py. |
+| `head` | string | `e2e` | `e2e`, `raw`, or any other | Which dual-head transcript to serve; single-head exports ignore this. |
 
 ## [openai-compatible-realtime]
 
@@ -233,7 +230,7 @@ Needs the `recording` build feature. Guide: [Recording](recording.md).
 
 | Key | Type | Default | Values | Description |
 |---|---|---|---|---|
-| `backend` | string | unset (same as dictation) | `groq`, `openai`, `deepgram`, `asr-sidecar`, `local-whisper` | The backend recordings are transcribed with, after you stop. It must take a file: the realtime ones cannot. |
+| `backend` | string | unset (same as dictation) | `groq`, `openai`, `deepgram`, `asr-sidecar`, `local-whisper`, `local-gigaam` | The backend recordings are transcribed with, after you stop. It must take a file: the realtime ones cannot. |
 | `user_name` | string | unset (your account's name) | text | Your name in transcripts. |
 | `language` | string | unset ([general] language) | `auto`, or a language code (`en`, `pt-BR`) | The language of both tracks, or auto. |
 | `mic_language` | string | unset (as language) | `auto`, or a language code (`en`, `pt-BR`) | The language of your microphone. |
