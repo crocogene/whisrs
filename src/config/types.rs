@@ -1399,7 +1399,7 @@ fn default_asr_sidecar_url() -> String {
 pub(crate) fn default_local_gigaam_model_path() -> String {
     dirs::data_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("~/.local/share"))
-        .join("whisrs/gigaam-rten")
+        .join("whisrs/models/gigaam-v4-rnnt")
         .to_string_lossy()
         .to_string()
 }
