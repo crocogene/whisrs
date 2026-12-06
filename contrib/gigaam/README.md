@@ -4,16 +4,16 @@
 daemon, through [RTen](https://github.com/robertknight/rten): no onnxruntime,
 no Python, no sidecar. The model comes in two pieces that meet at setup:
 
-- the **skeleton** — the exported graphs with their weights externalized,
+- the **skeleton**: the exported graphs with their weights externalized,
   shipped in the binary (`src/transcription/gigaam/bundles/v4-rnnt/`)
-- the **weights** — the official `model.safetensors` and `vad.safetensors`
+- the **weights**: the official `model.safetensors` and `vad.safetensors`
   from [huggingface.co/ai-sage/GigaAM-v4](https://huggingface.co/ai-sage/GigaAM-v4),
   which `whisrs setup` downloads (about 492 MB) and copies, one after the
   other, into a `weights.data` beside the graphs
 
 The graphs reference `weights.data` by offset; where a graph needs a weight
 transposed (the export traced `x @ w.T`), it carries a Transpose node over
-the external tensor that RTen folds away at load — verified bit-exact
+the external tensor that RTen folds away at load, verified bit-exact
 against the graphs with embedded weights.
 
 ## Using it
@@ -51,8 +51,8 @@ python contrib/gigaam/export.py --from-hf ai-sage/GigaAM-v4 --out /tmp/export
   `--from-hf /path/to/checkout`)
 - traces the streaming graphs at `--future-context-ms` (default 320,
   choices 160/320/640) plus `vad.onnx` from the official safetensors
-- externalizes every weight that matches them — directly, or as a
-  transpose — into references to a `weights.data` that is exactly the two
+- externalizes every weight that matches them, directly or as a
+  transpose, into references to a `weights.data` that is exactly the two
   safetensors concatenated, and stores what is left (code-derived
   constants, the decoders' fused LSTM weights) in the graphs as fp16 where
   that is lossless (RTen widens fp16 back to fp32 at load, so the numbers
