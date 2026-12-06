@@ -19,7 +19,7 @@ pub mod gigaam {
     use std::sync::atomic::AtomicBool;
 
     use super::model::DownloadError;
-    use crate::catalog::GigaamModel;
+    use crate::config::catalog::GigaamModel;
 
     /// The bundle directory for the model called `name`, in the models folder.
     pub fn bundle_dir(models_dir: &Path, name: &str) -> PathBuf {
