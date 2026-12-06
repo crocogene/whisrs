@@ -7159,9 +7159,8 @@ mod tests {
             },
         ];
         // RNNT takes no prompt channel: the hint is dropped on the way to
-        // the model, so the gate must warn. Statement-gated: an attribute on
-        // a vec element is unstable.
-        #[cfg(feature = "gigaam-rten")]
+        // the model, so the gate must warn. The stub answers false too, so
+        // the case is unconditional.
         cases.push(SendsPromptCase {
             name: "local-gigaam",
             model: "v4_rnnt",
@@ -7214,8 +7213,7 @@ mod tests {
                 continue;
             }
             if !cfg!(feature = "gigaam-rten") && entry.name == "local-gigaam" {
-                // Same shape as local-whisper above: the case exists only in
-                // the default-feature build.
+                // The stub's case above answers for this build too.
                 continue;
             }
             assert!(

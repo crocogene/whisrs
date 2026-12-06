@@ -1041,7 +1041,6 @@ mod tests {
                     chunk_secs: None,
                 },
             ];
-            #[cfg(feature = "gigaam-rten")]
             cases.push(RecordingCase {
                 name: "local-gigaam",
                 resolves_to: Some("local-gigaam"),
