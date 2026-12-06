@@ -656,7 +656,10 @@ const BACKEND: &[Field] = &[
         Kind::Suggest {
             unset: None,
             check: Some(check_url),
-            from: Source::List(&["http://127.0.0.1:8767"]),
+            from: Source::List(&[(
+                "http://127.0.0.1:8767",
+                "the sidecar from contrib/asr-sidecars/gigaam",
+            )]),
         },
         "The GigaAM sidecar's base URL (contrib/asr-sidecars/gigaam): its /transcribe \
          and /stream endpoints are derived from it.",
@@ -667,7 +670,10 @@ const BACKEND: &[Field] = &[
         Kind::Suggest {
             unset: None,
             check: None,
-            from: Source::List(&["v4_rnnt", "multilingual_v2_rnnt"]),
+            from: Source::List(&[
+                ("v4_rnnt", "Russian and English"),
+                ("multilingual_v2_rnnt", "21 languages"),
+            ]),
         },
         "The model the sidecar serves. Requests carry it, so a sidecar on another model \
          refuses instead of answering with its own.",
