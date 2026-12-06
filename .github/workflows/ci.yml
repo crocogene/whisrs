@@ -35,20 +35,20 @@ jobs:
         run: cargo fmt -- --check
 
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       # No release row builds without `recording` or `mcp` (the minimal build
       # has both), so these keep a source build without them compiling: the
       # `whisrs recording` and `whisrs mcp` stubs, the daemon's refusal and
       # the config warning without `recording`, then `recording` without `mcp`.
       - name: Clippy without recording
-        run: cargo clippy --all-targets --no-default-features --features tray,overlay,hooks -- -D warnings
+        run: cargo clippy --locked --all-targets --no-default-features --features tray,overlay,hooks -- -D warnings
 
       - name: Clippy without mcp
-        run: cargo clippy --all-targets --no-default-features --features tray,overlay,hooks,recording -- -D warnings
+        run: cargo clippy --locked --all-targets --no-default-features --features tray,overlay,hooks,recording -- -D warnings
 
       - name: Test
-        run: cargo test
+        run: cargo test --locked
 
       # `cargo test` above covers only the root package, so the xkb-type tests
       # (key planning, the per-key gate) run here, with every feature so the
@@ -57,25 +57,25 @@ jobs:
       # xkeyboard-config does not ship. The localectl test is skipped here,
       # since the runner's localectl may report no X11 layout.
       - name: Clippy xkb-type
-        run: cargo clippy -p xkb-type --all-features --all-targets -- -D warnings
+        run: cargo clippy --locked -p xkb-type --all-features --all-targets -- -D warnings
 
       - name: Test xkb-type
-        run: cargo test -p xkb-type --all-features -- --skip from_localectl_returns_layout_when_available
+        run: cargo test --locked -p xkb-type --all-features -- --skip from_localectl_returns_layout_when_available
 
       # Likewise for audio-silence-gate: its detector tests.
       - name: Clippy audio-silence-gate
-        run: cargo clippy -p audio-silence-gate --all-targets -- -D warnings
+        run: cargo clippy --locked -p audio-silence-gate --all-targets -- -D warnings
 
       - name: Test audio-silence-gate
-        run: cargo test -p audio-silence-gate
+        run: cargo test --locked -p audio-silence-gate
 
       # Likewise for the text filter crates, with every feature so asr-dedup's
       # `logging` code is linted and tested too.
       - name: Clippy filler-remove, asr-dedup, prompt-echo
-        run: cargo clippy -p filler-remove -p asr-dedup -p prompt-echo --all-features --all-targets -- -D warnings
+        run: cargo clippy --locked -p filler-remove -p asr-dedup -p prompt-echo --all-features --all-targets -- -D warnings
 
       - name: Test filler-remove, asr-dedup, prompt-echo
-        run: cargo test -p filler-remove -p asr-dedup -p prompt-echo --all-features
+        run: cargo test --locked -p filler-remove -p asr-dedup -p prompt-echo --all-features
 
       # The "built without the recording feature" answers (CLI, daemon, config
       # warning) exist only in a build without it, and dictation must pass
@@ -84,7 +84,7 @@ jobs:
       # (serde, futures-sink, uuid) get other features, so what sits on them
       # compiles again.
       - name: Test without recording
-        run: cargo test --no-default-features --features tray,overlay,hooks
+        run: cargo test --locked --no-default-features --features tray,overlay,hooks
 
       # The GPU features are passthroughs to whisper-rs and are never compiled
       # here: a Vulkan build needs shaderc, and no runner has a CUDA or ROCm
@@ -139,7 +139,7 @@ jobs:
           env-vars: GGML
 
       - name: Release build
-        run: cargo build --release ${{ matrix.features }}
+        run: cargo build --locked --release ${{ matrix.features }}
 
       - name: Check CPU baseline
         run: scripts/check-cpu-baseline.sh
