@@ -30,16 +30,19 @@ jobs:
             runner: ubuntu-24.04
             artifact: whisrs-linux-x86_64-minimal
             features: "--no-default-features --features tray,overlay,hooks,recording,mcp,opus,gigaam-rten"
+          # RTen's ARM kernels currently exceed the aarch64 CPU baseline
+          # this job ships for (SVE/i8mm in the ELF attributes), so the
+          # aarch64 artifacts build without gigaam-rten; x86_64 keeps it.
           - name: Linux aarch64
             arch: aarch64
             runner: ubuntu-24.04-arm
             artifact: whisrs-linux-aarch64
-            features: ""
+            features: "--no-default-features --features local-whisper,tray,overlay,hooks,recording,mcp,opus"
           - name: Linux aarch64 (no local-whisper)
             arch: aarch64
             runner: ubuntu-24.04-arm
             artifact: whisrs-linux-aarch64-minimal
-            features: "--no-default-features --features tray,overlay,hooks,recording,mcp,opus,gigaam-rten"
+            features: "--no-default-features --features tray,overlay,hooks,recording,mcp,opus"
 
     steps:
       - uses: actions/checkout@v4

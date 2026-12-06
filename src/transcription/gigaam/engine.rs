@@ -293,7 +293,7 @@ impl Stream {
             return Vec::new();
         }
         let mut events = Vec::new();
-        let rms_dbfs = rms_dbfs(&samples);
+        let rms_dbfs = rms_dbfs(samples);
 
         if !self.speech_seen {
             append_window(&mut self.preroll, samples, PREROLL_MS * SAMPLE_RATE / 1000);
