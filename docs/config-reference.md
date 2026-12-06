@@ -78,7 +78,7 @@ Guide: [ASR sidecar servers](configuration.md#asr-sidecar-servers).
 
 | Key | Type | Default | Values | Description |
 |---|---|---|---|---|
-| `model_path` | string | unset | text | Directory of the exported GigaAM bundle (graphs + model.json) from contrib/gigaam/export.py. |
+| `model_path` | string | unset | text | Directory of the GigaAM bundle: setup downloads Sber's weights from huggingface.co/ai-sage/GigaAM-v4 into it beside the graphs whisrs ships. |
 | `head` | string | `e2e` | `e2e`, `raw`, or any other | Which dual-head transcript to serve; single-head exports ignore this. |
 
 ## [openai-compatible-realtime]
