@@ -30,7 +30,7 @@ impl MelFrontend {
             cfg.mel_scale, "htk",
             "only the htk mel scale is implemented"
         );
-        assert_eq!(cfg.center, false, "streaming requires center=false");
+        assert!(!cfg.center, "streaming requires center=false");
         assert!(cfg.norm.is_none(), "only norm=None is implemented");
         assert!(
             cfg.win_length == cfg.n_fft,
@@ -69,8 +69,7 @@ impl MelFrontend {
         // torchaudio's periodic Hann: w[k] = 0.5 - 0.5 cos(2 pi k / n).
         let window: Vec<f32> = (0..cfg.win_length)
             .map(|k| {
-                (0.5 - 0.5 * (2.0 * std::f32::consts::PI * k as f32 / cfg.win_length as f32).cos())
-                    as f32
+                0.5 - 0.5 * (2.0 * std::f32::consts::PI * k as f32 / cfg.win_length as f32).cos()
             })
             .collect();
 

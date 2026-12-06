@@ -26,7 +26,6 @@ const VAD_WINDOW_MS: usize = 4_000;
 const VAD_TICK_MS: usize = 200;
 const MIN_SPEECH_MS: usize = 300;
 const UTTERANCE_SILENCE_MS: usize = 480;
-const SPEECH_THRESHOLD: f32 = 0.5;
 const SILENCE_THRESHOLD: f32 = 0.35;
 
 fn load_model(dir: &Path, file: &str) -> anyhow::Result<Model> {
@@ -297,7 +296,7 @@ impl Stream {
         let rms_dbfs = rms_dbfs(&samples);
 
         if !self.speech_seen {
-            append_window(&mut self.preroll, &samples, PREROLL_MS * SAMPLE_RATE / 1000);
+            append_window(&mut self.preroll, samples, PREROLL_MS * SAMPLE_RATE / 1000);
             if rms_dbfs < RMS_SPEECH_DBFS {
                 return events;
             }
@@ -306,10 +305,10 @@ impl Stream {
             events.push(Event::SpeechStart);
         }
 
-        self.wave.extend_from_slice(&samples);
+        self.wave.extend_from_slice(samples);
         append_window(
             &mut self.recent,
-            &samples,
+            samples,
             VAD_WINDOW_MS * SAMPLE_RATE / 1000,
         );
         self.speech_ms += samples.len() as f32 * 1000.0 / SAMPLE_RATE as f32;
@@ -657,7 +656,7 @@ impl Stream {
         }
         // Publish the tail packet before closing the utterance.
         let text = self.finalize();
-        let event = (!text.is_empty()).then(|| Event::Final(text));
+        let event = (!text.is_empty()).then_some(Event::Final(text));
         self.reset();
         event
     }
