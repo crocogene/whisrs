@@ -147,6 +147,8 @@ pub enum Outcome {
 pub enum Model {
     /// A GGML file this long.
     Ggml(u64),
+    /// A GigaAM bundle: its weights, all there.
+    Gigaam(u64),
     /// A file, but not a whisper.cpp model.
     NotGgml,
     /// Not there, or not readable, and why.
@@ -156,7 +158,12 @@ pub enum Model {
 impl Outcome {
     /// Whether the test passed.
     pub fn passed(&self) -> bool {
-        matches!(self, Outcome::Valid { .. } | Outcome::Model(Model::Ggml(_)))
+        matches!(
+            self,
+            Outcome::Valid { .. }
+                | Outcome::Model(Model::Ggml(_))
+                | Outcome::Model(Model::Gigaam(_))
+        )
     }
 }
 
@@ -174,6 +181,9 @@ impl fmt::Display for Outcome {
             }
             Outcome::Model(Model::Ggml(bytes)) => {
                 write!(f, "a whisper.cpp model, {} MB", bytes / 1_000_000)
+            }
+            Outcome::Model(Model::Gigaam(bytes)) => {
+                write!(f, "a GigaAM bundle, {} MB of weights", bytes / 1_000_000)
             }
             Outcome::Model(Model::NotGgml) => f.write_str("not a whisper.cpp model file"),
             Outcome::Model(Model::Missing(why)) => f.write_str(why),
@@ -223,10 +233,11 @@ pub fn check(
                 untested("a realtime server of your own answers only a live session")
             }
             "local-vosk" | "local-parakeet" => untested("this backend is not implemented yet"),
-            "local-gigaam" => untested(
-                "export the bundle (contrib/gigaam/export.py) and dictate; the daemon \
-                 logs whether the model loads",
-            ),
+            "local-gigaam" if cfg!(feature = "gigaam-rten") => Tested {
+                outcome: Outcome::Model(gigaam_bundle(config)),
+                source: Source::None,
+            },
+            "local-gigaam" => untested("this build has no GigaAM backend"),
             name => match Provider::of_backend(name) {
                 Some(provider) => provider_key(config, provider, &env, endpoints),
                 None => untested("whisrs does not know this backend"),
@@ -499,6 +510,37 @@ fn model_path(config: &Config) -> String {
         .map(|l| l.model_path.clone())
         .filter(|p| !p.trim().is_empty())
         .unwrap_or_else(crate::config::types::default_whisper_model_path)
+}
+
+/// What is at `[local-gigaam] model_path`: a whole bundle, or why not.
+fn gigaam_bundle(config: &Config) -> Model {
+    use std::path::PathBuf;
+
+    use crate::config::catalog;
+    use crate::config::setup::gigaam;
+
+    let dir = config
+        .local_gigaam
+        .as_ref()
+        .map(|g| g.model_path.clone())
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(crate::config::types::default_local_gigaam_model_path);
+    for model in catalog::GIGAAM_MODELS {
+        if gigaam::has_bundle(&dir, model) {
+            return Model::Gigaam(model.bytes());
+        }
+    }
+    if !dir.join("model.json").is_file() {
+        return Model::Missing(format!(
+            "{} has no model.json: pick a model in setup, which downloads it",
+            dir.display()
+        ));
+    }
+    Model::Missing(format!(
+        "{} is not a whole GigaAM bundle: its weights are missing or the wrong size",
+        dir.display()
+    ))
 }
 
 /// Whether `path` is a whisper.cpp model: it starts with the GGML magic

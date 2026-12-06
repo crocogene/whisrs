@@ -271,16 +271,19 @@ long-form segmentation. Inference is CPU-first, through
 [RTen](https://github.com/robertknight/rten), a pure-Rust ONNX engine: no onnxruntime and
 no Python at runtime.
 
-The model is exported once into a bundle (~1.9 GB of graphs) with
-[contrib/gigaam/export.py](../contrib/gigaam/export.py), which needs Python with torch and
-the gigaam package; whisrs then loads it from `[local-gigaam] model_path`:
+`whisrs setup` sets it up end to end: pick `local-gigaam`, and its model step offers the
+models, downloads Sber's weights straight from
+[huggingface.co/ai-sage/GigaAM-v4](https://huggingface.co/ai-sage/GigaAM-v4) (about
+492 MB) into `~/.local/share/whisrs/models/gigaam-v4-rnnt/`, and writes `[local-gigaam]
+model_path` to point there. The graph skeleton they hang on ships with whisrs itself, so
+the download is exactly the weights Sber published:
 
 ```toml
 [general]
 backend = "local-gigaam"
 
 [local-gigaam]
-model_path = "~/.local/share/whisrs/gigaam-rten"
+model_path = "~/.local/share/whisrs/models/gigaam-v4-rnnt"
 head = "e2e"   # e2e: punctuated and capitalized; raw: verbatim
 ```
 

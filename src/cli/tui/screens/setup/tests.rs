@@ -93,6 +93,14 @@ fn started(effects: Vec<Effect>, name: &str) -> u64 {
     }
 }
 
+/// The id of the GigaAM download `effects` started, of model `name`.
+fn started_gigaam(effects: Vec<Effect>, name: &str) -> u64 {
+    match effects.as_slice() {
+        [Effect::DownloadGigaam { name: started, id }] if started == name => *id,
+        other => panic!("no gigaam download of {name}: {other:?}"),
+    }
+}
+
 fn checks() -> Checks {
     Checks {
         uinput: Uinput::Denied,
@@ -414,7 +422,7 @@ fn a_whisper_model_is_picked_and_downloaded() {
     press(&mut fixture.app, "\n");
     assert_eq!(setup(&fixture).step, Step::Key);
     let part = whisrs::config::setup::model::part_path(&models, "tiny.en", id);
-    assert_eq!(setup(&fixture).partial(), Some((id, part.clone())));
+    assert_eq!(setup(&fixture).partial(), vec![(id, part.clone())]);
     // Esc ends it on screen at once, the model before it back; its worker
     // removes its own `.part`, and the way out does if the TUI goes first.
     assert_eq!(
@@ -454,6 +462,72 @@ fn a_whisper_model_is_picked_and_downloaded() {
     assert!(press(&mut fixture.app, "\n").is_empty());
     assert_eq!(status(&fixture), "using ggml-base.en.bin");
     assert_eq!(set(&fixture), Some(path("base.en").display().to_string()));
+}
+
+/// GigaAM's model step: enter downloads Sber's weights and sets
+/// `[local-gigaam] model_path` to the bundle, esc cancels it, the parts
+/// are the ones to remove on the way out.
+#[test]
+fn a_gigaam_model_is_picked_and_downloaded() {
+    if !cfg!(feature = "gigaam-rten") {
+        return;
+    }
+    let mut fixture = setup_on(None, &[]);
+    setup_mut(&mut fixture)
+        .editor
+        .form
+        .set("general.backend", Some(Value::from("local-gigaam")))
+        .unwrap();
+    let models = paths(fixture.dir.path()).models;
+    let bundle = whisrs::config::setup::gigaam::bundle_dir(&models, "v4-rnnt");
+    let set = |fixture: &Fixture| {
+        setup(fixture)
+            .editor
+            .form
+            .config()
+            .local_gigaam
+            .as_ref()
+            .map(|g| g.model_path.clone())
+    };
+
+    // Enter downloads; the model path points at the bundle already.
+    let id = started_gigaam(press(&mut fixture.app, "\n"), "v4-rnnt");
+    assert_eq!(set(&fixture), Some(bundle.display().to_string()));
+    press(&mut fixture.app, "\n");
+    assert_eq!(setup(&fixture).step, Step::Key);
+    let parts = setup(&fixture).partial();
+    assert_eq!(parts.len(), 3);
+    assert!(parts.iter().all(|(pid, _)| *pid == id));
+
+    // Esc ends it on screen at once; all `.part`s go on the way out.
+    assert_eq!(
+        press(&mut fixture.app, "\x1b"),
+        [Effect::CancelDownload(id)]
+    );
+    assert!(setup(&fixture).download.is_none());
+    assert!(status(&fixture).contains("nothing is left behind"));
+    assert_eq!(fixture.app.orphans.len(), 3);
+    fixture.app.update(Msg::Download(Download::Done {
+        id,
+        result: Err(DownloadError::Cancelled),
+    }));
+    assert!(fixture.app.orphans.is_empty());
+
+    // The news of a whole download goes on to the next step.
+    let id = started_gigaam(press(&mut fixture.app, "\n"), "v4-rnnt");
+    fixture.app.update(Msg::Download(Download::Done {
+        id,
+        result: Ok(bundle),
+    }));
+    assert!(setup(&fixture).step != Step::Key);
+    assert_eq!(
+        set(&fixture),
+        Some(
+            whisrs::config::setup::gigaam::bundle_dir(&models, "v4-rnnt")
+                .display()
+                .to_string()
+        )
+    );
 }
 
 /// Leaving setup with a download running cancels it, and keeps the

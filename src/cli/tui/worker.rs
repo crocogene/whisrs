@@ -19,7 +19,7 @@ use whisrs::audio::playback::{play_wav_stream, StreamChunk};
 use whisrs::config::setup::key_test::{self, Endpoints, Provider, Target};
 use whisrs::config::setup::uinput::Uinput;
 use whisrs::config::setup::unit::UnitFile;
-use whisrs::config::setup::{gnome, keybind, mic, model, uinput, unit, Run};
+use whisrs::config::setup::{gigaam, gnome, keybind, mic, model, uinput, unit, Run};
 use whisrs::Config;
 
 use whisrs::agent::{AgentAction, AgentPhase};
@@ -334,6 +334,36 @@ impl Workers {
                 &name,
                 &dir,
                 id,
+                |done, total| {
+                    // About ten a second is enough to watch.
+                    if said.is_none_or(|at| at.elapsed() >= Duration::from_millis(100)) {
+                        said = Some(Instant::now());
+                        let _ = tx.send(Msg::Download(Download::Progress { id, done, total }));
+                    }
+                },
+                &cancel,
+            );
+            lock(&downloads).remove(&id);
+            let _ = tx.send(Msg::Download(Download::Done { id, result }));
+        });
+    }
+
+    /// Download the GigaAM weights of the model called `name` into `dir`
+    /// as download `id` (the `.part`s are `gigaam::part_paths`); its
+    /// progress and end come back as [`Msg::Download`], tagged `id`.
+    pub fn download_gigaam(&self, name: String, dir: PathBuf, id: u64) {
+        let Some(model) = whisrs::config::catalog::gigaam_model(&name) else {
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        lock(&self.downloads).insert(id, Arc::clone(&cancel));
+        let tx = self.tx.clone();
+        let downloads = Arc::clone(&self.downloads);
+        std::thread::spawn(move || {
+            let mut said = None::<Instant>;
+            let result = gigaam::download(
+                model,
+                &dir,
                 |done, total| {
                     // About ten a second is enough to watch.
                     if said.is_none_or(|at| at.elapsed() >= Duration::from_millis(100)) {

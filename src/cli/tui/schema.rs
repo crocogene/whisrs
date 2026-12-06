@@ -242,7 +242,7 @@ pub const FREE_TEXT: &[(&str, &str)] = &[
     ("general.prompt", "free-form context in your own words"),
     (
         "local-gigaam.model_path",
-        "a directory you exported yourself",
+        "a directory setup fills with Sber's weights",
     ),
     (
         "general.llm_instruction",
@@ -658,8 +658,8 @@ const BACKEND: &[Field] = &[
         "local-gigaam.model_path",
         "gigaam model path",
         STRING,
-        "Directory of the exported GigaAM bundle (graphs + model.json) from \
-         contrib/gigaam/export.py.",
+        "Directory of the GigaAM bundle: setup downloads Sber's weights from \
+         huggingface.co/ai-sage/GigaAM-v4 into it beside the graphs whisrs ships.",
     ),
     field(
         "local-gigaam.head",

@@ -8,6 +8,46 @@
 //! touches the network takes it from its caller, so tests never run sudo,
 //! systemctl, a compositor's tools or a real download.
 
+#[cfg(feature = "gigaam-rten")]
+pub mod gigaam;
+#[cfg(not(feature = "gigaam-rten"))]
+pub mod gigaam {
+    //! Stub, for builds without the backend: the paths still resolve, but
+    //! nothing is ever whole and a download refuses.
+
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicBool;
+
+    use super::model::DownloadError;
+    use crate::catalog::GigaamModel;
+
+    /// The bundle directory for the model called `name`, in the models folder.
+    pub fn bundle_dir(models_dir: &Path, name: &str) -> PathBuf {
+        models_dir.join(format!("gigaam-{name}"))
+    }
+
+    /// Nothing runs without the backend, so nothing is left behind.
+    pub fn part_paths(_dir: &Path, _model: &GigaamModel, _id: u64) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// Never whole: this build cannot load the model.
+    pub fn has_bundle(_dir: &Path, _model: &GigaamModel) -> bool {
+        false
+    }
+
+    /// Refuses: the daemon here is built without `gigaam-rten`.
+    pub fn download(
+        _model: &GigaamModel,
+        _dir: &Path,
+        _on_progress: impl FnMut(u64, Option<u64>),
+        _cancel: &AtomicBool,
+    ) -> Result<PathBuf, DownloadError> {
+        Err(DownloadError::Failed(
+            "this build has no GigaAM backend".to_string(),
+        ))
+    }
+}
 pub mod gnome;
 pub mod key_test;
 pub mod keybind;

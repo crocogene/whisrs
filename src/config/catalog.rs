@@ -486,6 +486,46 @@ pub const WHISPER_MODELS: &[WhisperModel] = &[
 /// defaults to.
 pub const DEFAULT_WHISPER_MODEL: &str = "base.en";
 
+/// A GigaAM model setup can download: its name (the bundle lives in
+/// `gigaam-<name>/` beside the whisper models), the official weight files
+/// to fetch, and what it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GigaamModel {
+    pub name: &'static str,
+    /// The files, by name and size in bytes, in the order `weights.data`
+    /// concatenates them.
+    pub weights: &'static [(&'static str, u64)],
+    pub about: &'static str,
+}
+
+impl GigaamModel {
+    /// The bytes to download in total.
+    pub fn bytes(&self) -> u64 {
+        self.weights.iter().map(|(_, bytes)| bytes).sum()
+    }
+}
+
+/// The GigaAM models setup offers to download for `local-gigaam`. The
+/// weights come straight from Sber's huggingface repo: setup writes the
+/// graph skeleton that ships with whisrs beside them, and the daemon loads
+/// the two together. Sizes checked 2026-12-06.
+pub const GIGAAM_MODELS: &[GigaamModel] = &[GigaamModel {
+    name: "v4-rnnt",
+    weights: &[
+        ("model.safetensors", 486_276_070),
+        ("vad.safetensors", 5_378_188),
+    ],
+    about: "Russian, streaming, runs on the CPU",
+}];
+
+/// The model setup offers first.
+pub const DEFAULT_GIGAAM_MODEL: &str = "v4-rnnt";
+
+/// The GigaAM model called `name`.
+pub fn gigaam_model(name: &str) -> Option<&'static GigaamModel> {
+    GIGAAM_MODELS.iter().find(|m| m.name == name)
+}
+
 // ---------------------------------------------------------------------------
 // Read aloud (TTS)
 // ---------------------------------------------------------------------------

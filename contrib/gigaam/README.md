@@ -1,55 +1,70 @@
-# GigaAM for whisrs, in-process
+# GigaAM v4 in whisrs
 
-`local-gigaam` runs Sber's [GigaAM](https://github.com/salute-developers/GigaAM) `v4_rnnt`
-model **inside the whisrs daemon** through [RTen](https://github.com/robertknight/rten), a
-pure-Rust ONNX engine: no onnxruntime, no Python, nothing to keep running; inference is
-CPU-first and matches the torch model's output.
+`local-gigaam` runs Sber's GigaAM v4 RNNT (Russian, streaming) inside the
+daemon, through [RTen](https://github.com/robertknight/rten): no onnxruntime,
+no Python, no sidecar. The model comes in two pieces that meet at setup:
 
-This directory holds the one-time exporter. whisrs cannot run a PyTorch model directly, so
-you export the graphs once (any machine with Python; the model checkpoints download from
-the GigaAM CDN into `~/.cache/gigaam`, ~500 MB), point `[local-gigaam] model_path` at the
-result, and from then on whisrs is self-contained.
+- the **skeleton** — the exported graphs with their weights externalized,
+  shipped in the binary (`src/transcription/gigaam/bundles/v4-rnnt/`)
+- the **weights** — the official `model.safetensors` and `vad.safetensors`
+  from [huggingface.co/ai-sage/GigaAM-v4](https://huggingface.co/ai-sage/GigaAM-v4),
+  which `whisrs setup` downloads (about 492 MB) and copies, one after the
+  other, into a `weights.data` beside the graphs
 
-## Export
+The graphs reference `weights.data` by offset; where a graph needs a weight
+transposed (the export traced `x @ w.T`), it carries a Transpose node over
+the external tensor that RTen folds away at load — verified bit-exact
+against the graphs with embedded weights.
 
-```sh
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-pip install --no-deps "gigaam @ git+https://github.com/salute-developers/GigaAM"
+## Using it
 
-python export.py --out ~/.local/share/whisrs/gigaam-rten
+```
+whisrs setup          # pick local-gigaam, enter on the model step
 ```
 
-The bundle holds the streaming graphs (conv frontend, step encoder with cache
-in/outputs, the RNNT predictor and joint per head) and the VAD model, plus
-`model.json`: the mel parameters, streaming context, per-head vocabularies
-and decode limits the daemon reads. ~1.9 GB.
-
-Options: `--model multilingual_v2_rnnt` (21 languages), `--future-context-ms
-160|320|640` (streaming lookahead baked into the step graph; default 320),
-`--from-existing DIR` to build `model.json` beside a gigaam `to_onnx()` export
-you already have.
-
-## Use
+or in config.toml:
 
 ```toml
 [general]
 backend = "local-gigaam"
 
 [local-gigaam]
-model_path = "~/.local/share/whisrs/gigaam-rten"
-head = "e2e"   # punctuated; "raw" for verbatim
+model_path = "~/.local/share/whisrs/models/gigaam-v4-rnnt"
+head = "e2e"   # e2e: punctuated and capitalized; raw: verbatim
 ```
 
-Streaming dictation types one utterance per pause (the GigaAM VAD ends each one);
-recordings come back with per-segment timings from the same VAD's long-form
-segmentation. `[general] prompt` and `vocabulary` do nothing (RNNT takes no prompt).
+The `head` key picks which of the two transcript heads to serve (`e2e` or
+`raw`) on dual-head exports; single-head exports ignore it.
 
-## Checking a build
+## Re-exporting the skeleton
 
-`cargo test -p whisrs gigaam` runs the mel/VAD golden tests against fixtures in the
-repository. With a bundle present, the full streaming chain is exercised too:
+For maintainers, when the upstream model changes or the context size does.
+One-time, needs Python with torch, the gigaam package, onnx, and
+transformers <5; the venv the first export used also had rten (Python
+bindings) for verification.
 
-```sh
-GIGAAM_TEST_BUNDLE=~/.local/share/whisrs/gigaam-rten cargo test -p whisrs gigaam
 ```
+python contrib/gigaam/export.py --from-hf ai-sage/GigaAM-v4 --out /tmp/export
+```
+
+- downloads the repo files (or takes a local checkout:
+  `--from-hf /path/to/checkout`)
+- traces the streaming graphs at `--future-context-ms` (default 320,
+  choices 160/320/640) plus `vad.onnx` from the official safetensors
+- externalizes every weight that matches them — directly, or as a
+  transpose — into references to a `weights.data` that is exactly the two
+  safetensors concatenated, and stores what is left (code-derived
+  constants, the decoders' fused LSTM weights) in the graphs as fp16 where
+  that is lossless (RTen widens fp16 back to fp32 at load, so the numbers
+  are unchanged)
+
+Then refresh `src/transcription/gigaam/bundles/v4-rnnt/` with `model.json`
+and the seven graphs the new export wrote (not the safetensors, not the
+intermediates), and verify before committing:
+
+```
+GIGAAM_TEST_BUNDLE=<dir with the graphs + weights.data> cargo test gigaam
+```
+
+The golden fixtures in `tests/fixtures/gigaam/` hold the mel, VAD and
+streaming texts of a fixed clip; the exported graphs must reproduce them.

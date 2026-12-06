@@ -40,3 +40,4 @@ next-session*.md
 /bench/
 /results/
 /memory/
+__pycache__/

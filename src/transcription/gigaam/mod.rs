@@ -29,6 +29,7 @@ use engine::{Event, Models, Stream};
 pub mod bundle;
 pub mod engine;
 pub mod mel;
+pub mod skeleton;
 
 /// Audio fed to the engine per call: long enough that the ~320 ms encoder
 /// packets amortize, short enough to bound each blocking run.

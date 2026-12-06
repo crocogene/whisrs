@@ -204,6 +204,12 @@ pub enum Effect {
         name: String,
         id: u64,
     },
+    /// Download the GigaAM weights of a model; answered with
+    /// [`Msg::Download`].
+    DownloadGigaam {
+        name: String,
+        id: u64,
+    },
     /// Stop download `id`.
     CancelDownload(u64),
     /// Write `[audio] device` alone onto config.toml (Mic's `w`); answered
@@ -1319,8 +1325,8 @@ impl App {
         if reply.dialog.is_some() {
             self.dialog = reply.dialog;
         }
-        if let Some(orphan) = reply.orphan {
-            self.orphans.push(orphan);
+        if !reply.orphan.is_empty() {
+            self.orphans.extend(reply.orphan);
         }
         let mut effects = reply.effects;
         match reply.mic {
@@ -1380,8 +1386,9 @@ impl App {
         if matches!(setup.sample, Some(setup::Sample::Playing { .. })) {
             effects.push(Effect::StopSpeaking);
         }
-        if let Some((id, part)) = setup.partial() {
-            self.orphans.push((id, part));
+        let parts = setup.partial();
+        if let Some(id) = parts.first().map(|(id, _)| *id) {
+            self.orphans.extend(parts);
             effects.push(Effect::CancelDownload(id));
         }
         match effects.len() {

@@ -22,8 +22,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use toml::Value;
-use whisrs::config::catalog::{self, WhisperModel};
+use whisrs::config::catalog::{self, GigaamModel, WhisperModel};
 use whisrs::config::keys::{self, KeySummary};
+use whisrs::config::setup::gigaam;
 use whisrs::config::setup::key_test::{Provider, Target, Tested};
 use whisrs::config::setup::keybind::{self, Binding, Compositor};
 use whisrs::config::setup::model::{self, DownloadError};
@@ -217,11 +218,20 @@ pub struct Downloading {
     pub name: String,
     pub done: u64,
     pub total: Option<u64>,
-    /// `[local-whisper] model_path` and the model picked before it, put
-    /// back when the download does not finish.
-    before: (Option<Value>, usize),
+    /// The backend the model belongs to.
+    kind: Kind,
+    /// The model paths and picks before it, put back when the download
+    /// does not finish.
+    before: (Option<Value>, usize, usize),
     /// Started by `Enter`: the wizard goes on once it is done.
     go_on: bool,
+}
+
+/// The backend a running download belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Whisper,
+    Gigaam,
 }
 
 /// What the machine looks like for the last step.
@@ -297,7 +307,7 @@ pub struct Reply {
     pub finish: bool,
     /// A download stopped on screen whose worker may still be writing its
     /// `.part`: its id and that `.part`, for the way out.
-    pub orphan: Option<(u64, PathBuf)>,
+    pub orphan: Vec<(u64, PathBuf)>,
     /// The step (or an optional step's phase) changed: a status the
     /// change did not set itself is cleared.
     pub moved: bool,
@@ -360,6 +370,8 @@ pub struct Setup {
     pub download: Option<Downloading>,
     /// Into [`catalog::WHISPER_MODELS`].
     model: usize,
+    /// Into [`catalog::GIGAAM_MODELS`].
+    gigaam: usize,
     /// The whisper model picker.
     picker: Option<Picker>,
     pub checks: Option<Box<Checks>>,
@@ -386,6 +398,10 @@ impl Setup {
             .iter()
             .position(|m| m.name == catalog::DEFAULT_WHISPER_MODEL)
             .unwrap_or(0);
+        let gigaam = catalog::GIGAAM_MODELS
+            .iter()
+            .position(|m| m.name == catalog::DEFAULT_GIGAAM_MODEL)
+            .unwrap_or(0);
         let mut setup = Setup {
             editor: ConfigScreen::new(loaded, env.clone()),
             step: Step::Existing,
@@ -403,6 +419,7 @@ impl Setup {
             spin: 0,
             download: None,
             model,
+            gigaam,
             picker: None,
             checks: None,
             fixed: false,
@@ -522,6 +539,9 @@ impl Setup {
                     f("asr-sidecar.model"),
                     f("asr-sidecar.api_key"),
                 ],
+                // GigaAM in a build without the backend: the model path
+                // alone (the model step needs the backend).
+                "local-gigaam" => vec![f("local-gigaam.model_path")],
                 // local-whisper: the model row of setup's own.
                 _ => Vec::new(),
             },
@@ -803,9 +823,33 @@ impl Setup {
         self.editor.form.entries("agents").len().checked_sub(1)
     }
 
-    /// The step is local whisper's model.
+    /// The step is a local model's: whisper's, or GigaAM's in a build with
+    /// the backend.
     pub fn model_step(&self) -> bool {
-        self.step == Step::Key && matches!(self.backend().as_str(), "local-whisper" | "local")
+        self.step == Step::Key && (self.whisper_step() || self.gigaam_step())
+    }
+
+    /// The step is local whisper's model.
+    fn whisper_step(&self) -> bool {
+        matches!(self.backend().as_str(), "local-whisper" | "local")
+    }
+
+    /// The step is GigaAM's model, in a build with the backend.
+    fn gigaam_step(&self) -> bool {
+        cfg!(feature = "gigaam-rten") && self.backend() == "local-gigaam"
+    }
+
+    /// The GigaAM model picked.
+    pub fn gigaam_model(&self) -> &'static GigaamModel {
+        &catalog::GIGAAM_MODELS[self.gigaam]
+    }
+
+    /// Whether GigaAM's bundle for the model picked is whole.
+    pub fn has_gigaam_bundle(&self) -> bool {
+        gigaam::has_bundle(
+            &gigaam::bundle_dir(&self.models, self.gigaam_model().name),
+            self.gigaam_model(),
+        )
     }
 
     /// The key the step tests with `t`.
@@ -943,7 +987,7 @@ impl Setup {
                 }
                 reply
             }
-            Step::Key if self.model_step() => {
+            Step::Key if self.whisper_step() => {
                 let name = self.whisper_model().name;
                 match &self.editor.lists.models {
                     Listed::NotAsked | Listed::Looking => Reply::say(
@@ -952,6 +996,14 @@ impl Setup {
                     ),
                     _ if self.has_model(name) => self.go_after(),
                     _ => self.download_model(name, true),
+                }
+            }
+            Step::Key if self.gigaam_step() => {
+                let name = self.gigaam_model().name;
+                if self.has_gigaam_bundle() {
+                    self.go_after()
+                } else {
+                    self.download_gigaam_model(name, true)
                 }
             }
             Step::Review => Reply::effect(Effect::WriteSetup { overwrite: false }),
@@ -1634,8 +1686,31 @@ impl Setup {
         );
     }
 
-    /// The whisper model row: `h`/`l` change it, `Space` opens the picker.
+    /// The model row: `h`/`l` change it, `Space` opens the picker.
     fn model_key(&mut self, action: Action) -> Reply {
+        if self.gigaam_step() {
+            let len = catalog::GIGAAM_MODELS.len();
+            match action {
+                Action::Left => self.gigaam = (self.gigaam + len - 1) % len,
+                Action::Right => self.gigaam = (self.gigaam + 1) % len,
+                Action::Toggle => {
+                    self.picker = Some(Picker::new(
+                        "GigaAM model",
+                        self.gigaam_options(),
+                        Some(self.gigaam_model().name),
+                        false,
+                    ));
+                    return Reply::default();
+                }
+                _ => return Reply::default(),
+            }
+            self.set_gigaam();
+            self.test = None;
+            return Reply {
+                flash: Some("model".to_string()),
+                ..Reply::default()
+            };
+        }
         let len = catalog::WHISPER_MODELS.len();
         match action {
             Action::Left => self.model = (self.model + len - 1) % len,
@@ -1684,12 +1759,41 @@ impl Setup {
         }
     }
 
+    fn gigaam_options(&self) -> Options {
+        Options {
+            picks: catalog::GIGAAM_MODELS
+                .iter()
+                .map(|m| {
+                    let have = if self.has_gigaam_bundle() {
+                        ", downloaded"
+                    } else {
+                        ""
+                    };
+                    Pick {
+                        value: m.name.to_string(),
+                        label: m.name.to_string(),
+                        about: format!("{}{have}, {}", options::size(m.bytes()), m.about),
+                        note: None,
+                        refused: None,
+                    }
+                })
+                .collect(),
+            unset: None,
+            open: false,
+            loading: Loading::Done,
+        }
+    }
+
     fn picker_key(&mut self, action: Action) -> Reply {
         let picker = self.picker.as_mut().expect("a picker");
         match picker.key(action) {
             picker::Answer::Picked(Picked::Value(name)) => {
                 self.picker = None;
-                self.pick_model(&name)
+                if self.gigaam_step() {
+                    self.pick_gigaam(&name)
+                } else {
+                    self.pick_model(&name)
+                }
             }
             picker::Answer::Closed => {
                 self.picker = None;
@@ -1714,6 +1818,32 @@ impl Setup {
         self.download_model(name, false)
     }
 
+    /// Point `[local-gigaam] model_path` at the bundle of the model picked.
+    fn set_gigaam(&mut self) {
+        let path = gigaam::bundle_dir(&self.models, self.gigaam_model().name);
+        let _ = self.editor.form.set(
+            "local-gigaam.model_path",
+            Some(Value::String(path.to_string_lossy().into_owned())),
+        );
+    }
+
+    /// Use the GigaAM model `name`: downloaded, it is set; else its
+    /// weights download, and the step stays.
+    fn pick_gigaam(&mut self, name: &str) -> Reply {
+        if let Some(at) = catalog::GIGAAM_MODELS.iter().position(|m| m.name == name) {
+            self.gigaam = at;
+        }
+        self.set_gigaam();
+        self.test = None;
+        if self.has_gigaam_bundle() {
+            return Reply::say(
+                Tone::Ok,
+                format!("using gigaam-{}", self.gigaam_model().name),
+            );
+        }
+        self.download_gigaam_model(name, false)
+    }
+
     /// Download model `name`, set as the model; with `go_on`, the wizard
     /// goes on once it is done.
     fn download_model(&mut self, name: &str, go_on: bool) -> Reply {
@@ -1722,7 +1852,12 @@ impl Setup {
                 .form
                 .effective("local-whisper.model_path")
                 .cloned(),
+            self.editor
+                .form
+                .effective("local-gigaam.model_path")
+                .cloned(),
             self.model,
+            self.gigaam,
         );
         if let Some(at) = catalog::WHISPER_MODELS.iter().position(|m| m.name == name) {
             self.model = at;
@@ -1735,6 +1870,7 @@ impl Setup {
             name: name.to_string(),
             done: 0,
             total: None,
+            kind: Kind::Whisper,
             before,
             go_on,
         });
@@ -1751,15 +1887,77 @@ impl Setup {
         }
     }
 
+    /// Download the GigaAM weights of `name`, set as the model; with
+    /// `go_on`, the wizard goes on once it is done.
+    fn download_gigaam_model(&mut self, name: &str, go_on: bool) -> Reply {
+        let before = (
+            self.editor
+                .form
+                .effective("local-whisper.model_path")
+                .cloned(),
+            self.editor
+                .form
+                .effective("local-gigaam.model_path")
+                .cloned(),
+            self.model,
+            self.gigaam,
+        );
+        if let Some(at) = catalog::GIGAAM_MODELS.iter().position(|m| m.name == name) {
+            self.gigaam = at;
+        }
+        self.set_gigaam();
+        self.test = None;
+        let picked = self.gigaam_model();
+        let id = model::next_id();
+        self.download = Some(Downloading {
+            id,
+            name: name.to_string(),
+            done: 0,
+            total: Some(picked.bytes()),
+            kind: Kind::Gigaam,
+            before,
+            go_on,
+        });
+        Reply {
+            effects: vec![Effect::DownloadGigaam {
+                name: name.to_string(),
+                id,
+            }],
+            status: Some(Notice::new(
+                Tone::Muted,
+                format!(
+                    "downloading {} from huggingface.co/ai-sage/GigaAM-v4",
+                    options::size(picked.bytes())
+                ),
+            )),
+            ..Reply::default()
+        }
+    }
+
     /// `Esc` on a download: it ends on screen at once, the model picked
-    /// before it comes back, and its worker stops at its next read, removing
-    /// its own `.part` (the way out removes it too, if the TUI goes first).
+    /// before it comes back, and its worker stops at its next read,
+    /// removing its own `.part`s (the way out removes them too, if the TUI
+    /// goes first).
     fn cancel_download(&mut self) -> Reply {
         let Some(download) = self.download.take() else {
             return Reply::default();
         };
-        let part = model::part_path(&self.models, &download.name, download.id);
-        let name = model::file_name(&download.name);
+        let (name, parts) = match download.kind {
+            Kind::Whisper => (
+                model::file_name(&download.name),
+                vec![model::part_path(&self.models, &download.name, download.id)],
+            ),
+            Kind::Gigaam => {
+                let dir = gigaam::bundle_dir(&self.models, &download.name);
+                let picked = catalog::gigaam_model(&download.name);
+                (
+                    format!("gigaam-{}", download.name),
+                    picked
+                        .map(|m| gigaam::part_paths(&dir, m, download.id))
+                        .unwrap_or_default(),
+                )
+            }
+        };
         self.put_back_model(download.before);
         Reply {
             effects: vec![Effect::CancelDownload(download.id)],
@@ -1767,16 +1965,18 @@ impl Setup {
                 Tone::Muted,
                 format!("cancelled {name}: nothing is left behind"),
             )),
-            orphan: Some((download.id, part)),
+            orphan: parts.into_iter().map(|part| (download.id, part)).collect(),
             ..Reply::default()
         }
     }
 
-    /// Put back the model path and pick a download replaced.
-    fn put_back_model(&mut self, before: (Option<Value>, usize)) {
-        let (path, model) = before;
+    /// Put back the model paths and picks a download replaced.
+    fn put_back_model(&mut self, before: (Option<Value>, Option<Value>, usize, usize)) {
+        let (whisper, gigaam, model, at) = before;
         self.model = model;
-        let _ = self.editor.form.set("local-whisper.model_path", path);
+        self.gigaam = at;
+        let _ = self.editor.form.set("local-whisper.model_path", whisper);
+        let _ = self.editor.form.set("local-gigaam.model_path", gigaam);
     }
 
     /// News of a download: only the running one's counts.
@@ -1795,39 +1995,61 @@ impl Setup {
             Download::Done { result, .. } => {
                 let download = self.download.take().expect("the running download");
                 let name = download.name.clone();
+                let gigaam = download.kind == Kind::Gigaam;
                 // A failed one stays the choice, for Enter to try again;
                 // only a cancelled one gives way to the model before it.
                 if matches!(result, Err(DownloadError::Cancelled)) {
                     self.put_back_model(download.before);
                 }
-                let mut reply = Reply::effect(Effect::List(ListKind::Models));
+                let mut reply = if gigaam {
+                    Reply::default()
+                } else {
+                    Reply::effect(Effect::List(ListKind::Models))
+                };
                 let status = match result {
                     Ok(path) => {
-                        // On disk now, before the listing says so.
-                        let file = ModelFile {
-                            path: path.clone(),
-                            size: download.total.unwrap_or(download.done),
-                        };
-                        match &mut self.editor.lists.models {
-                            Listed::Ready(files) => files.push(file),
-                            other => *other = Listed::Ready(vec![file]),
+                        if gigaam {
+                            if download.go_on {
+                                reply.absorb(self.go_after());
+                            }
+                            Notice::new(
+                                Tone::Ok,
+                                format!(
+                                    "downloaded {}",
+                                    tilde(&path, self.env.get("HOME")).display()
+                                ),
+                            )
+                        } else {
+                            // On disk now, before the listing says so.
+                            let file = ModelFile {
+                                path: path.clone(),
+                                size: download.total.unwrap_or(download.done),
+                            };
+                            match &mut self.editor.lists.models {
+                                Listed::Ready(files) => files.push(file),
+                                other => *other = Listed::Ready(vec![file]),
+                            }
+                            if download.go_on {
+                                reply.absorb(self.go_after());
+                            }
+                            Notice::new(
+                                Tone::Ok,
+                                format!(
+                                    "downloaded {}",
+                                    tilde(&path, self.env.get("HOME")).display()
+                                ),
+                            )
                         }
-                        if download.go_on {
-                            reply.absorb(self.go_after());
-                        }
-                        Notice::new(
-                            Tone::Ok,
-                            format!(
-                                "downloaded {}",
-                                tilde(&path, self.env.get("HOME")).display()
-                            ),
-                        )
                     }
                     Err(DownloadError::Cancelled) => Notice::new(
                         Tone::Muted,
                         format!(
                             "cancelled {}: nothing was left behind",
-                            model::file_name(&name)
+                            if gigaam {
+                                format!("gigaam-{name}")
+                            } else {
+                                model::file_name(&name)
+                            }
                         ),
                     ),
                     Err(DownloadError::Failed(why)) => Notice::new(
@@ -1841,12 +2063,22 @@ impl Setup {
         }
     }
 
-    /// The running download's id and `.part`: what to remove if the TUI
+    /// The running download's id and `.part`s: what to remove if the TUI
     /// goes before the worker does.
-    pub fn partial(&self) -> Option<(u64, PathBuf)> {
-        self.download
-            .as_ref()
-            .map(|d| (d.id, model::part_path(&self.models, &d.name, d.id)))
+    pub fn partial(&self) -> Vec<(u64, PathBuf)> {
+        match self.download.as_ref() {
+            Some(d) if d.kind == Kind::Gigaam => {
+                let dir = gigaam::bundle_dir(&self.models, &d.name);
+                catalog::gigaam_model(&d.name)
+                    .map(|m| gigaam::part_paths(&dir, m, d.id))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|part| (d.id, part))
+                    .collect()
+            }
+            Some(d) => vec![(d.id, model::part_path(&self.models, &d.name, d.id))],
+            None => Vec::new(),
+        }
     }
 
     /// The answers were written; `again` is the file as it reads now, to
@@ -1890,6 +2122,9 @@ impl Setup {
             match step {
                 Step::Key if matches!(self.backend().as_str(), "local-whisper" | "local") => {
                     add.push("local-whisper.model_path".to_string());
+                }
+                Step::Key if self.gigaam_step() => {
+                    add.push("local-gigaam.model_path".to_string());
                 }
                 Step::Recording => add.extend(self.recording_relies_on().map(str::to_string)),
                 Step::ReadAloud => {
@@ -2235,6 +2470,14 @@ impl Setup {
                      half a second of silence."
                         .to_string(),
                 ),
+                "local-gigaam" => (
+                    "GigaAM model".to_string(),
+                    "GigaAM v4 runs on this machine, offline, on the CPU. h/l changes the \
+                     model, space lists them; enter downloads Sber's weights from \
+                     huggingface.co/ai-sage/GigaAM-v4 and goes on once it is done. The \
+                     skeleton it needs ships with whisrs."
+                        .to_string(),
+                ),
                 _ => (
                     "Whisper model".to_string(),
                     "whisper.cpp runs on this machine, offline. h/l changes the model, space \
@@ -2343,6 +2586,15 @@ impl Setup {
             "local-whisper" | "local" => {
                 let name = self.whisper_model().name;
                 let have = if self.has_model(name) {
+                    Shown::plain(name).then("downloaded", Tone::Ok)
+                } else {
+                    Shown::plain(name).then("not downloaded", Tone::Warn)
+                };
+                rows.push(("model".to_string(), have));
+            }
+            "local-gigaam" => {
+                let name = self.gigaam_model().name;
+                let have = if self.has_gigaam_bundle() {
                     Shown::plain(name).then("downloaded", Tone::Ok)
                 } else {
                     Shown::plain(name).then("not downloaded", Tone::Warn)
@@ -2490,6 +2742,16 @@ impl Setup {
                     "{} is not downloaded, and the daemon cannot start without it: backspace \
                      back to the model step, where enter downloads it",
                     model::file_name(self.whisper_model().name)
+                ),
+            ));
+        }
+        if self.gigaam_step() && !self.has_gigaam_bundle() {
+            notes.push(Notice::new(
+                Tone::Warn,
+                format!(
+                    "gigaam-{} is not downloaded, and the daemon cannot start without it: \
+                     backspace back to the model step, where enter downloads it",
+                    self.gigaam_model().name
                 ),
             ));
         }
@@ -2874,6 +3136,34 @@ impl Setup {
                         false,
                     ));
                 }
+            }
+            Step::Key if self.gigaam_step() => {
+                let picked = self.gigaam_model();
+                let sep = ui.glyphs.separator;
+                let value = Shown::plain(picked.name).then(
+                    format!("{} {sep} {}", options::size(picked.bytes()), picked.about),
+                    Tone::Muted,
+                );
+                let flash = app.flash.as_deref() == Some("model");
+                lines.push(row("model", value, true, true, flash));
+                let dir = gigaam::bundle_dir(&self.models, picked.name);
+                let file = Shown::muted(tilde(&dir, self.env.get("HOME")).display().to_string());
+                let file = if self.has_gigaam_bundle() {
+                    file.then(format!("{sep} downloaded"), Tone::Ok)
+                } else {
+                    file.then(format!("{sep} not downloaded"), Tone::Warn)
+                };
+                lines.push(row("file", file, false, false, false));
+                if let Some(download) = &self.download {
+                    let mut spans = vec![Span::raw("  ")];
+                    spans.push(Span::styled(
+                        format!("{:<LABEL_WIDTH$}", "download"),
+                        ui.theme.muted,
+                    ));
+                    spans.extend(progress::line(download.done, download.total, ui).spans);
+                    lines.push(Line::from(spans));
+                }
+                lines.push(self.test_line(width, ui));
             }
             Step::Key if self.model_step() => {
                 let m = self.whisper_model();

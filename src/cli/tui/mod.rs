@@ -329,7 +329,7 @@ fn wind_down(app: &App, workers: &worker::Workers, rx: &mpsc::Receiver<Msg>) -> 
     workers.mic_stop();
     workers.stop_recordings();
     let mut left: Vec<(u64, PathBuf)> = app.orphans.clone();
-    left.extend(app.setup.as_ref().and_then(|setup| setup.partial()));
+    left.extend(app.setup.as_ref().map(|s| s.partial()).unwrap_or_default());
     if left.is_empty() {
         return false;
     }
@@ -552,6 +552,10 @@ fn perform(
             }
             Effect::Download { name, id } => {
                 workers.download(name, app.paths.models.clone(), id);
+                None
+            }
+            Effect::DownloadGigaam { name, id } => {
+                workers.download_gigaam(name, app.paths.models.clone(), id);
                 None
             }
             Effect::CancelDownload(id) => {
