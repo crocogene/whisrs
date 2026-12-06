@@ -490,6 +490,9 @@ fn a_gigaam_model_is_picked_and_downloaded() {
             .map(|g| g.model_path.clone())
     };
 
+    // On to the model step: arriving looks for what is downloaded already.
+    press(&mut fixture.app, "\n");
+
     // Enter downloads; the model path points at the bundle already.
     let id = started_gigaam(press(&mut fixture.app, "\n"), "v4-rnnt");
     assert_eq!(set(&fixture), Some(bundle.display().to_string()));
