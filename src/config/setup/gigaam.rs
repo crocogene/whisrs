@@ -251,7 +251,7 @@ mod tests {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            for body in bodies {
+            for i in 0..2 {
                 let Ok((mut stream, _)) = listener.accept() else {
                     return;
                 };
@@ -265,6 +265,7 @@ mod tests {
                         break;
                     }
                 }
+                let body = bodies.get(i).cloned().unwrap_or_default();
                 let head = if status == 200 {
                     format!(
                         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
