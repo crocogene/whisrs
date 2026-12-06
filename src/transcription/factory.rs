@@ -930,7 +930,7 @@ mod tests {
             let whisper = || {
                 Box::new(LocalWhisperBackend::new(String::new())) as Box<dyn TranscriptionBackend>
             };
-            let cases = vec![
+            let mut cases = vec![
                 RecordingCase {
                     name: "groq",
                     resolves_to: Some("groq"),

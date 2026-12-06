@@ -56,7 +56,9 @@ impl GigaamBackend {
     fn models(&self) -> anyhow::Result<&Arc<Models>> {
         self.models
             .get_or_init(|| {
-                Models::load(Path::new(&self.model_path), self.head.as_deref()).map_err(Arc::new)
+                Models::load(Path::new(&self.model_path), self.head.as_deref())
+                    .map(Arc::new)
+                    .map_err(Arc::new)
             })
             .map_err(|e| {
                 anyhow::anyhow!(
@@ -71,8 +73,7 @@ impl GigaamBackend {
 /// Feed `samples` to `stream` in `FEED_CHUNK_SAMPLES` chunks (one encoder
 /// packet runs per call, so batch it) and flush the tail.
 fn feed_i16(stream: &mut Stream, samples: &[i16]) {
-    let f32_samples: Vec<f32> = samples.iter().map(|&s| s as f32 / 32_768.0).collect();
-    for chunk in f32_samples.chunks(FEED_CHUNK_SAMPLES) {
+    for chunk in samples.chunks(FEED_CHUNK_SAMPLES) {
         stream.feed(chunk);
     }
 }
@@ -108,7 +109,7 @@ fn vad_speech_probs(models: &Models, wave: &[f32]) -> Vec<f32> {
         // (mels, B*window) -> (B, mels, window)
         let mels = features.len() / count;
         let mut batch = Vec::with_capacity(features.len());
-        for b in 0..mels {
+        for _b in 0..mels {
             for w in 0..count / window {
                 let base = w * window;
                 for band in 0..mels {
@@ -294,15 +295,16 @@ impl TranscriptionBackend for GigaamBackend {
         let samples = decode_wav_samples(audio)?;
         let models = Arc::clone(self.models()?);
         tokio::task::spawn_blocking(move || {
-            let probs = vad_speech_probs(&models, &samples);
-            let total = samples.len() as f64 / 16_000.0;
+            let wave: Vec<f32> = samples.iter().map(|&s| s as f32 / 32_768.0).collect();
+            let probs = vad_speech_probs(&models, &wave);
+            let total = wave.len() as f64 / 16_000.0;
             let step_sec = models.json.vad.step_sec;
             let speeches = speech_timestamps(&probs, step_sec, total);
             let boundaries = segment_boundaries(&speeches, total, 0.7, 0.2);
             let mut segments = Vec::new();
             for (from, to) in segment_samples(&boundaries, 16_000) {
                 let mut stream = Stream::new(&models);
-                feed_i16(&mut stream, &samples[from..to.min(samples.len())]);
+                stream.feed_f32(&wave[from..to.min(wave.len())]);
                 stream.flush();
                 let text = stream.text().trim().to_string();
                 if text.is_empty() {
@@ -461,7 +463,7 @@ mod tests {
         let golden = goldens();
         let mut stream = Stream::new(&models);
         for chunk in golden.audio.chunks(16_000) {
-            stream.feed(chunk);
+            stream.feed_f32(chunk);
         }
         stream.flush();
         assert_eq!(stream.text().trim(), golden.text, "streaming text mismatch");

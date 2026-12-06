@@ -44,7 +44,7 @@ fn output_ids(model: &Model) -> Vec<rten::NodeId> {
 fn to_f32_flat(value: Value) -> anyhow::Result<(Vec<usize>, Vec<f32>)> {
     fn try_rank<const N: usize>(v: &mut Option<Value>) -> Option<(Vec<usize>, Vec<f32>)> {
         let (shape, data) = v.take()?.into_shape_vec::<f32, N>().ok()?;
-        Some((shape, data))
+        Some((shape.to_vec(), data))
     }
     let mut v = Some(value);
     for _ in 0..4 {
@@ -93,12 +93,12 @@ fn zeros(schema: &[TensorSchema]) -> Vec<Vec<f32>> {
 }
 
 /// An f32 input view for `shape`, or an error naming it.
-fn f32_input(
+fn f32_input<'a>(
     model: &Model,
     name: &str,
     shape: &[usize],
-    data: &[f32],
-) -> anyhow::Result<(rten::NodeId, ValueOrView)> {
+    data: &'a [f32],
+) -> anyhow::Result<(rten::NodeId, ValueOrView<'a>)> {
     let id = model.node_id(name)?;
     let view =
         ValueView::from_shape(shape, data).map_err(|e| anyhow::anyhow!("input {name}: {e}"))?;
@@ -106,12 +106,12 @@ fn f32_input(
 }
 
 /// An i32 input view (ONNX `i64` inputs are passed as `i32`).
-fn i32_input(
+fn i32_input<'a>(
     model: &Model,
     name: &str,
     shape: &[usize],
-    data: &[i32],
-) -> anyhow::Result<(rten::NodeId, ValueOrView)> {
+    data: &'a [i32],
+) -> anyhow::Result<(rten::NodeId, ValueOrView<'a>)> {
     let id = model.node_id(name)?;
     let view =
         ValueView::from_shape(shape, data).map_err(|e| anyhow::anyhow!("input {name}: {e}"))?;
@@ -284,10 +284,15 @@ impl Stream {
 
     /// Feed one little-endian i16 PCM packet; returns the events to send.
     pub fn feed(&mut self, pcm: &[i16]) -> Vec<Event> {
+        let f32_samples: Vec<f32> = pcm.iter().map(|&s| s as f32 / 32_768.0).collect();
+        self.feed_f32(&f32_samples)
+    }
+
+    /// Feed already-converted float32 audio (recording segments, tests).
+    pub fn feed_f32(&mut self, samples: &[f32]) -> Vec<Event> {
         if self.finished {
             return Vec::new();
         }
-        let samples: Vec<f32> = pcm.iter().map(|&s| s as f32 / 32_768.0).collect();
         let mut events = Vec::new();
         let rms_dbfs = rms_dbfs(&samples);
 
