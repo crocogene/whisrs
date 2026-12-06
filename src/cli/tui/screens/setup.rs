@@ -219,7 +219,7 @@ pub struct Downloading {
     pub done: u64,
     pub total: Option<u64>,
     /// The backend the model belongs to.
-    kind: Kind,
+    kind: DownloadKind,
     /// The model paths and picks before it, put back when the download
     /// does not finish.
     before: (Option<Value>, usize, usize),
@@ -229,7 +229,7 @@ pub struct Downloading {
 
 /// The backend a running download belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+enum DownloadKind {
     Whisper,
     Gigaam,
 }
@@ -1870,7 +1870,7 @@ impl Setup {
             name: name.to_string(),
             done: 0,
             total: None,
-            kind: Kind::Whisper,
+            kind: DownloadKind::Whisper,
             before,
             go_on,
         });
@@ -1914,7 +1914,7 @@ impl Setup {
             name: name.to_string(),
             done: 0,
             total: Some(picked.bytes()),
-            kind: Kind::Gigaam,
+            kind: DownloadKind::Gigaam,
             before,
             go_on,
         });
@@ -1943,11 +1943,11 @@ impl Setup {
             return Reply::default();
         };
         let (name, parts) = match download.kind {
-            Kind::Whisper => (
+            DownloadKind::Whisper => (
                 model::file_name(&download.name),
                 vec![model::part_path(&self.models, &download.name, download.id)],
             ),
-            Kind::Gigaam => {
+            DownloadKind::Gigaam => {
                 let dir = gigaam::bundle_dir(&self.models, &download.name);
                 let picked = catalog::gigaam_model(&download.name);
                 (
@@ -1995,7 +1995,7 @@ impl Setup {
             Download::Done { result, .. } => {
                 let download = self.download.take().expect("the running download");
                 let name = download.name.clone();
-                let gigaam = download.kind == Kind::Gigaam;
+                let gigaam = download.kind == DownloadKind::Gigaam;
                 // A failed one stays the choice, for Enter to try again;
                 // only a cancelled one gives way to the model before it.
                 if matches!(result, Err(DownloadError::Cancelled)) {
@@ -2067,7 +2067,7 @@ impl Setup {
     /// goes before the worker does.
     pub fn partial(&self) -> Vec<(u64, PathBuf)> {
         match self.download.as_ref() {
-            Some(d) if d.kind == Kind::Gigaam => {
+            Some(d) if d.kind == DownloadKind::Gigaam => {
                 let dir = gigaam::bundle_dir(&self.models, &d.name);
                 catalog::gigaam_model(&d.name)
                     .map(|m| gigaam::part_paths(&dir, m, d.id))
