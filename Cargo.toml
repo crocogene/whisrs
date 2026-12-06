@@ -58,8 +58,12 @@ name = "whisrsd"
 path = "src/daemon/main.rs"
 
 [features]
-default = ["local-whisper", "tray", "overlay", "hooks", "recording", "mcp", "opus"]
+default = ["local-whisper", "gigaam-rten", "tray", "overlay", "hooks", "recording", "mcp", "opus"]
 local-whisper = ["dep:whisper-rs"]
+# `local-gigaam`: GigaAM v4_rnnt through RTen (pure Rust, no onnxruntime).
+# The graphs are exported once with contrib/gigaam/export.py and pointed at
+# via [local-gigaam] model_path.
+gigaam-rten = ["dep:rten", "dep:rustfft"]
 tray = ["dep:ksni", "dep:png"]
 overlay = ["dep:smithay-client-toolkit", "dep:wayland-client", "dep:tiny-skia", "dep:fontdue", "dep:zbus"]
 hooks = ["dep:zbus"]
@@ -141,6 +145,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # (feature `opus`), with no C toolchain and nothing to link at run time.
 unsafe-libopus = { version = "0.2", optional = true }
 x11rb = { version = "0.13", features = ["randr", "shape"] }
+# GigaAM v4_rnnt in-process: the exported streaming graphs run through
+# RTen, a pure-Rust ONNX engine, so no onnxruntime and no Python at
+# runtime (feature `gigaam-rten`).
+rten = { version = "0.28", optional = true }
+rustfft = { version = "6.4", optional = true }
 zbus = { version = "5", optional = true }
 
 [dependencies.ksni]

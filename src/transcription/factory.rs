@@ -12,6 +12,7 @@ use tracing::{debug, info, warn};
 use super::asr_sidecar::AsrSidecarBackend;
 use super::deepgram::{DeepgramRestBackend, DeepgramStreamingBackend};
 use super::groq::GroqBackend;
+use super::gigaam::GigaamBackend;
 use super::local_parakeet::ParakeetBackend;
 use super::local_vosk::VoskBackend;
 use super::local_whisper::LocalWhisperBackend;
@@ -256,6 +257,21 @@ pub fn create_backend_named(name: &str, config: &Config) -> Arc<dyn Transcriptio
             info!("using Parakeet transcription backend (model: {model_path})");
             Arc::new(ParakeetBackend::new(model_path))
         }
+        "local-gigaam" => {
+            // Per-field fallbacks: an absent section and a section without a
+            // key must land on the same strings validate's warning inspects.
+            let gigaam = config.local_gigaam.as_ref();
+            let model_path = gigaam
+                .map(|g| g.model_path.clone())
+                .unwrap_or_else(crate::config::types::default_local_gigaam_model_path);
+            let head = gigaam
+                .map(|g| g.head.clone())
+                .unwrap_or_else(|| "e2e".to_string());
+            info!(
+                "using GigaAM transcription backend (model dir: {model_path}, head: {head})"
+            );
+            Arc::new(GigaamBackend::new(&model_path, Some(&head)))
+        }
         "asr-sidecar" | "asr" | "vibevoice" => Arc::new(asr_sidecar_backend(config)),
         "openai-compatible-realtime" => {
             let realtime = config.openai_compatible_realtime.as_ref().cloned();
@@ -344,6 +360,7 @@ pub fn model_for_backend(name: &str, config: &Config) -> String {
         "local-whisper" | "local" => "base.en".to_string(),
         "local-vosk" => "small-en-us".to_string(),
         "local-parakeet" => "eou-120m".to_string(),
+        "local-gigaam" => "v4_rnnt".to_string(),
         "asr-sidecar" | "asr" | "vibevoice" => asr_sidecar_model(config),
         _ => "whisper-large-v3-turbo".to_string(),
     }
@@ -402,6 +419,19 @@ pub fn backend_identity(name: &str, config: &Config) -> String {
             )
         }
         "asr-sidecar" => format!("url={}", asr_sidecar_url(config)),
+        "local-gigaam" => format!(
+            "model_path={}\nhead={}",
+            config
+                .local_gigaam
+                .as_ref()
+                .map(|g| g.model_path.clone())
+                .unwrap_or_else(crate::config::types::default_local_gigaam_model_path),
+            config
+                .local_gigaam
+                .as_ref()
+                .map(|g| g.head.clone())
+                .unwrap_or_else(|| "e2e".to_string())
+        ),
         _ => String::new(),
     }
 }
@@ -428,7 +458,7 @@ pub fn recording_backend_name(config: &Config) -> anyhow::Result<String> {
         "deepgram-streaming" => Ok("deepgram".to_string()),
         "openai-realtime" | "openai-compatible-realtime" => Err(super::live_only_error(name)),
         "deepgram" | "groq" | "openai" | "local-whisper" | "local" | "asr-sidecar" | "asr"
-        | "vibevoice" | "local-vosk" | "local-parakeet" => Ok(name.to_string()),
+        | "vibevoice" | "local-vosk" | "local-parakeet" | "local-gigaam" => Ok(name.to_string()),
         other => anyhow::bail!(
             "unknown recording backend '{other}'. Use one of: groq, openai, deepgram, \
              local-whisper, asr-sidecar"
@@ -530,6 +560,7 @@ mod tests {
             local_whisper: None,
             local_vosk: None,
             local_parakeet: None,
+            local_gigaam: None,
             asr_sidecar: Some(crate::AsrSidecarConfig {
                 url: "http://127.0.0.1:8765/transcribe".to_string(),
                 model: "microsoft/VibeVoice-ASR-HF".to_string(),
@@ -1005,7 +1036,23 @@ mod tests {
                     backend: Box::new(ParakeetBackend::new(String::new())),
                     chunk_secs: None,
                 },
+                RecordingCase {
+                    name: "local-parakeet",
+                    resolves_to: Some("local-parakeet"),
+                    backend: Box::new(ParakeetBackend::new(String::new())),
+                    chunk_secs: None,
+                },
             ];
+            #[cfg(feature = "gigaam-rten")]
+            cases.push(RecordingCase {
+                name: "local-gigaam",
+                resolves_to: Some("local-gigaam"),
+                backend: Box::new(GigaamBackend::new(
+                    &crate::config::types::default_local_gigaam_model_path(),
+                    None,
+                )),
+                chunk_secs: Some(600),
+            });
 
             let request = TranscriptionConfig {
                 language: "en".to_string(),

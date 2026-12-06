@@ -42,6 +42,8 @@ pub struct Config {
     pub local_vosk: Option<LocalVoskConfig>,
     #[serde(default, rename = "local-parakeet")]
     pub local_parakeet: Option<LocalParakeetConfig>,
+    #[serde(default, rename = "local-gigaam")]
+    pub local_gigaam: Option<LocalGigaamConfig>,
     #[serde(default, rename = "asr-sidecar", alias = "asr", alias = "vibevoice")]
     pub asr_sidecar: Option<AsrSidecarConfig>,
     #[serde(default, rename = "openai-compatible-realtime")]
@@ -1184,6 +1186,23 @@ pub struct LocalParakeetConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalGigaamConfig {
+    /// Directory of the exported GigaAM bundle (graphs + `model.json` from
+    /// `contrib/gigaam/export.py`). Optional in `config.toml`: empty is the
+    /// modelled "absent" state and [`Config::validate`] warns on it.
+    #[serde(default)]
+    pub model_path: String,
+    /// Which dual-head transcript to serve: `e2e` (punctuated, capitalized)
+    /// or `raw` (verbatim). Single-head exports ignore this.
+    #[serde(default = "default_local_gigaam_head")]
+    pub head: String,
+}
+
+fn default_local_gigaam_head() -> String {
+    "e2e".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AsrSidecarConfig {
     #[serde(default = "default_asr_sidecar_url")]
     pub url: String,
@@ -1375,6 +1394,14 @@ pub(crate) fn default_phrase_silence_ms() -> u64 {
 }
 fn default_asr_sidecar_url() -> String {
     "http://127.0.0.1:8765/transcribe".to_string()
+}
+
+pub(crate) fn default_local_gigaam_model_path() -> String {
+    dirs::data_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("~/.local/share"))
+        .join("whisrs/gigaam-rten")
+        .to_string_lossy()
+        .to_string()
 }
 pub(crate) fn default_asr_sidecar_model() -> String {
     "microsoft/VibeVoice-ASR-HF".to_string()
@@ -2111,6 +2138,11 @@ const BACKEND_NAMES: &[BackendName] = &[
         kind: BackendNameKind::Stub,
         takes_upload_format: false,
     },
+    BackendName {
+        name: "local-gigaam",
+        kind: BackendNameKind::Primary,
+        takes_upload_format: false,
+    },
 ];
 
 /// Upper bound for `[recording] max_duration_minutes`: 36 hours, under the
@@ -2317,6 +2349,21 @@ impl Config {
                         message: "Parakeet backend selected but model directory not found.\n\
                              Run 'whisrs setup' to download a model."
                             .to_string(),
+                    });
+                }
+            }
+            "local-gigaam" => {
+                let model_path = self
+                    .local_gigaam
+                    .as_ref()
+                    .map(|g| g.model_path.clone())
+                    .unwrap_or_else(default_local_gigaam_model_path);
+                if !std::path::Path::new(&model_path).join("model.json").exists() {
+                    warnings.push(ConfigWarning {
+                        message: format!(
+                            "GigaAM backend selected but no exported model found at {model_path}.\n\
+                             Export one with contrib/gigaam/export.py."
+                        ),
                     });
                 }
             }
@@ -3513,7 +3560,7 @@ impl Config {
     /// stop at groq, openai and asr-sidecar. It is a real backend and it does
     /// send the prompt, but the `whisrs-linux-{x86_64,aarch64}-minimal`
     /// release artifacts are built `--no-default-features --features
-    /// tray,overlay,hooks,recording,mcp,opus`, and in those binaries the stub
+    /// tray,overlay,hooks,recording,mcp,opus,gigaam-rten`, and in those binaries the stub
     /// that stands in for it bails with "local-whisper feature not enabled".
     /// Half the artifacts this project ships cannot act on that advice, and a
     /// warning cannot tell which binary it is running in. The test helper
@@ -3555,6 +3602,9 @@ impl Config {
             /// do send the prompt and the message has to name which one the
             /// user is on.
             OpenAiRealtimePromptless { model: String },
+            /// `local-gigaam`: the RNNT decoder takes no prompt, so both
+            /// keys are inert on the way to the model.
+            Gigaam,
         }
 
         let mut warnings = Vec::new();
@@ -3568,6 +3618,7 @@ impl Config {
                 channel: self.deepgram_hint_channel(),
             },
             "openai-compatible-realtime" => InertPromptCase::Lemonade,
+            "local-gigaam" => InertPromptCase::Gigaam,
             "openai-realtime" => {
                 let model = self.openai_realtime_model();
                 if !openai_model_supports_prompt(&model) {
@@ -3677,6 +3728,12 @@ impl Config {
                          [openai] model to gpt-live-transcribe or gpt-4o-transcribe to send it, \
                          or to a backend that always does (groq, openai, asr-sidecar)."
                     ),
+                    InertPromptCase::Gigaam => format!(
+                        "[general] prompt is ignored with backend = \"{backend}\": the RNNT \
+                         decoder takes no prompt, so the hint is dropped before the request is \
+                         built and nothing reaches the model. Switch to a backend that sends \
+                         it (groq, openai, asr-sidecar) to use a prompt."
+                    ),
                 },
             });
         }
@@ -3726,6 +3783,12 @@ impl Config {
                      prompt, and gpt-realtime-whisper takes no prompt, so they reach nothing. \
                      Switch [openai] model to gpt-live-transcribe or gpt-4o-transcribe, or to a \
                      backend that always sends the prompt (groq, openai, asr-sidecar)."
+                )),
+                InertPromptCase::Gigaam => Some(format!(
+                    "[general] vocabulary is ignored with backend = \"{backend}\": the {terms} \
+                     term(s) are folded into the transcription prompt, and the RNNT decoder \
+                     takes no prompt, so they reach nothing. Switch to a backend that sends \
+                     the prompt (groq, openai, asr-sidecar)."
                 )),
             };
             if let Some(message) = message {
@@ -4334,7 +4397,7 @@ mod tests {
     /// `local-whisper` is the third name no warning may send the user to, for
     /// a different reason. It is a real backend in the default build, but the
     /// `whisrs-linux-{x86_64,aarch64}-minimal` release artifacts are built
-    /// `--no-default-features --features tray,overlay,hooks,recording,mcp,opus` (see
+    /// `--no-default-features --features tray,overlay,hooks,recording,mcp,opus,gigaam-rten` (see
     /// `.github/workflows/release.yml`), and in those binaries the stub that
     /// stands in for it bails with "local-whisper feature not enabled". Half
     /// the artifacts this project ships cannot act on the advice, and the
@@ -4882,6 +4945,10 @@ mod tests {
             local_whisper: None,
             local_vosk: None,
             local_parakeet: None,
+            local_gigaam: Some(LocalGigaamConfig {
+                model_path: "p".into(),
+                head: "e2e".into(),
+            }),
             asr_sidecar: None,
             openai_compatible_realtime: Some(OpenAiCompatibleRealtimeConfig {
                 url: "ws://localhost:1234/realtime".to_string(),
@@ -6377,11 +6444,12 @@ mod tests {
     /// they transcribe for real, and the prompt is dropped on the way to the
     /// wire. `local-vosk`/`local-parakeet` also answer false but transcribe
     /// nothing, so they are deliberately absent.
-    const PROMPTLESS_BACKENDS: [&str; 4] = [
+    const PROMPTLESS_BACKENDS: [&str; 5] = [
         "deepgram",
         "deepgram-streaming",
         "openai-realtime",
         "openai-compatible-realtime",
+        "local-gigaam",
     ];
 
     /// A config on `backend` with a prompt and a vocabulary that both have
@@ -6440,6 +6508,7 @@ mod tests {
             // another backend entirely.
             "openai-realtime" => &["gpt-live-transcribe", "gpt-4o-transcribe", "groq"],
             "openai-compatible-realtime" => &["groq"],
+            "local-gigaam" => &["groq", "openai", "asr-sidecar"],
             other => panic!(
                 "backend {other} warns that [general] prompt is ignored, but this assertion does \
                  not know what it should offer instead. Add the shape here rather than letting a \
@@ -7086,6 +7155,21 @@ mod tests {
                 ),
             },
         ];
+        // RNNT takes no prompt channel: the hint is dropped on the way to
+        // the model, so the gate must warn. Statement-gated: an attribute on
+        // a vec element is unstable.
+        #[cfg(feature = "gigaam-rten")]
+        cases.push(SendsPromptCase {
+            name: "local-gigaam",
+            model: "v4_rnnt",
+            backend: Box::new(
+                crate::transcription::gigaam::GigaamBackend::new(
+                    &crate::config::types::default_local_gigaam_model_path(),
+                    None,
+                )
+                .expect("new() defers loading; no bundle needed here"),
+            ),
+        });
         // The aliases are names `validate()` routes too, so the gate has to
         // answer for them as well — `asr`/`vibevoice` reach the sidecar and
         // `local` reaches whisper.cpp.
@@ -7127,6 +7211,11 @@ mod tests {
                 // The real impl is not compiled in, so there is no answer to
                 // agree with. The default-feature run is where these are
                 // covered.
+                continue;
+            }
+            if !cfg!(feature = "gigaam-rten") && entry.name == "local-gigaam" {
+                // Same shape as local-whisper above: the case exists only in
+                // the default-feature build.
                 continue;
             }
             assert!(

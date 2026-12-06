@@ -36,9 +36,10 @@ enabled = true            # read-aloud is off by default; groq is its default ba
 ## Batch and streaming backends
 
 A streaming backend types text while you talk: `deepgram-streaming`, `openai-realtime`,
-`openai-compatible-realtime`, and `local-whisper` (phrase by phrase). A batch backend sends
+`openai-compatible-realtime`, `local-gigaam` (one utterance per pause), and `local-whisper`
+(phrase by phrase). A batch backend sends
 the audio when you stop and types the whole transcript at once: `groq`, `openai`,
-`deepgram`, `asr-sidecar`, and `local-whisper` with `[local-whisper] segmentation = "none"`.
+`deepgram`, `asr-sidecar`, `local-gigaam`, and `local-whisper` with `[local-whisper] segmentation = "none"`.
 They differ in:
 
 - **Auto-stop.** Streaming dictation stops after `[general] silence_timeout_ms` of silence
@@ -260,6 +261,33 @@ pause, so text appears as you talk; `"manual-commit"` sends one result when you 
 load the model (not only `pull` it), or it returns empty text. NVIDIA's Nemotron 3.5 ASR
 Streaming in [`nemo-speech`](../contrib/asr-sidecars/nemo-speech/) works with `lemonade`
 too, run with `--endpointing` to type each phrase at a pause.
+
+## Local GigaAM
+
+The `local-gigaam` backend runs Sber's open `v4_rnnt` model (Russian and English, MIT) in
+the daemon itself: streaming dictation types one utterance per pause — the GigaAM VAD ends
+each one — and recordings come back with per-segment timings from the same VAD's
+long-form segmentation. Inference is CPU-first, through
+[RTen](https://github.com/robertknight/rten), a pure-Rust ONNX engine: no onnxruntime and
+no Python at runtime.
+
+The model is exported once into a bundle (~1.9 GB of graphs) with
+[contrib/gigaam/export.py](../contrib/gigaam/export.py), which needs Python with torch and
+the gigaam package; whisrs then loads it from `[local-gigaam] model_path`:
+
+```toml
+[general]
+backend = "local-gigaam"
+
+[local-gigaam]
+model_path = "~/.local/share/whisrs/gigaam-rten"
+head = "e2e"   # e2e: punctuated and capitalized; raw: verbatim
+```
+
+- `[general] prompt` and `vocabulary` do nothing there: the RNNT decoder takes no prompt,
+  and whisrs warns when either is set.
+- `[audio] upload_format = "opus"` is not sent: like the other local backends, GigaAM
+  receives the WAV it recorded.
 
 ## Read aloud
 

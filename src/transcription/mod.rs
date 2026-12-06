@@ -61,6 +61,52 @@ pub mod local_whisper {
         }
     }
 }
+#[cfg(feature = "gigaam-rten")]
+pub mod gigaam;
+#[cfg(not(feature = "gigaam-rten"))]
+pub mod gigaam {
+    //! Stub when the gigaam-rten feature is disabled.
+    pub struct GigaamBackend;
+    impl GigaamBackend {
+        pub fn new(_model_path: &str, _head: Option<&str>) -> anyhow::Result<Self> {
+            Ok(Self)
+        }
+    }
+    #[async_trait::async_trait]
+    impl super::TranscriptionBackend for GigaamBackend {
+        async fn transcribe(
+            &self,
+            _audio: &[u8],
+            _config: &super::TranscriptionConfig,
+        ) -> anyhow::Result<String> {
+            anyhow::bail!(
+                "gigaam-rten feature not enabled; rebuild with: cargo build --features gigaam-rten"
+            )
+        }
+
+        fn sends_prompt(&self, _config: &super::TranscriptionConfig) -> bool {
+            false
+        }
+
+        fn stream_text(&self) -> super::StreamText {
+            super::StreamText::Phrases
+        }
+
+        async fn transcribe_segments(
+            &self,
+            _audio: &[u8],
+            _config: &super::TranscriptionConfig,
+        ) -> anyhow::Result<super::Transcript> {
+            anyhow::bail!(
+                "gigaam-rten feature not enabled; rebuild with: cargo build --features gigaam-rten"
+            )
+        }
+
+        fn max_segment_chunk_secs(&self, _config: &super::TranscriptionConfig) -> Option<u32> {
+            Some(super::UPLOAD_CHUNK_SECS)
+        }
+    }
+}
 pub mod factory;
 mod flac;
 pub mod openai_compatible_realtime;

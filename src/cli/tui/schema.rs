@@ -651,6 +651,23 @@ const BACKEND: &[Field] = &[
          WHISRS_ASR_SIDECAR_API_KEY wins over it.",
     ),
     field(
+        "local-gigaam.model_path",
+        "gigaam model path",
+        STRING,
+        "Directory of the exported GigaAM bundle (graphs + model.json) from \
+         contrib/gigaam/export.py.",
+    ),
+    field(
+        "local-gigaam.head",
+        "gigaam head",
+        Kind::Suggest {
+            unset: None,
+            check: None,
+            from: Source::List(&[("e2e", "punctuated and capitalized"), ("raw", "verbatim")]),
+        },
+        "Which dual-head transcript to serve; single-head exports ignore this.",
+    ),
+    field(
         "openai-compatible-realtime.url",
         "realtime url",
         STRING,
@@ -1530,6 +1547,10 @@ mod tests {
             local_parakeet: Some(LocalParakeetConfig {
                 model_path: "p".into(),
             }),
+            local_gigaam: Some(LocalGigaamConfig {
+                model_path: "p".into(),
+                head: "e2e".into(),
+            }),
             asr_sidecar: Some(AsrSidecarConfig {
                 url: "u".into(),
                 model: "m".into(),
@@ -1773,6 +1794,7 @@ mod tests {
             ("local-whisper", fields_of::<LocalWhisperConfig>()),
             ("local-vosk", fields_of::<LocalVoskConfig>()),
             ("local-parakeet", fields_of::<LocalParakeetConfig>()),
+            ("local-gigaam", fields_of::<LocalGigaamConfig>()),
             ("asr-sidecar", fields_of::<AsrSidecarConfig>()),
             (
                 "openai-compatible-realtime",

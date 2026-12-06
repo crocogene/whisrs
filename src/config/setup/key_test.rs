@@ -223,6 +223,10 @@ pub fn check(
                 untested("a realtime server of your own answers only a live session")
             }
             "local-vosk" | "local-parakeet" => untested("this backend is not implemented yet"),
+            "local-gigaam" => untested(
+                "export the bundle (contrib/gigaam/export.py) and dictate; the daemon \
+                 logs whether the model loads",
+            ),
             name => match Provider::of_backend(name) {
                 Some(provider) => provider_key(config, provider, &env, endpoints),
                 None => untested("whisrs does not know this backend"),

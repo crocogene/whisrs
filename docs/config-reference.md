@@ -64,6 +64,16 @@ Needs the `local-whisper` build feature.
 | `phrase_silence_ms` | integer (ms) | `400` | 0 to 10000 | The silence that ends a phrase with silence segmentation. Shorter types sooner, in smaller pieces; longer keeps a phrase together and types it later. |
 | `flash_attn` | bool | `false` | `true`, `false` | whisper.cpp flash attention. Only helps on some GPU builds. |
 
+## [local-gigaam]
+
+GigaAM v4_rnnt running in the daemon through RTen. The model directory comes from
+[contrib/gigaam/export.py](../contrib/gigaam/export.py).
+
+| Key | Type | Default | Values | Description |
+|---|---|---|---|---|
+| `model_path` | path | `~/.local/share/whisrs/gigaam-rten` | a directory | The exported bundle: the streaming graphs and `model.json`. |
+| `head` | string | `e2e` | `e2e`, `raw` | Which dual-head transcript to serve: `e2e` is punctuated, `raw` verbatim. Single-head exports ignore it. |
+
 ## [asr-sidecar]
 
 Guide: [ASR sidecar servers](configuration.md#asr-sidecar-servers).

@@ -1,0 +1,11 @@
+# Runtime deps of the exporter only. whisrs needs none of these: the
+# exported bundle is loaded through RTen inside the daemon.
+#
+# The gigaam package installs with --no-deps: its base metadata pins
+# onnxruntime, which this exporter never imports (only gigaam.onnx_utils
+# does, and the export goes through gigaam's torch exporter instead).
+onnx>=1.19
+sentencepiece>=0.2.0
+torch>=2.6
+torchaudio>=2.6
+tqdm>=4.66

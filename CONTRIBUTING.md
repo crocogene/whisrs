@@ -43,7 +43,7 @@ sudo dnf install gcc-c++ alsa-lib-devel libxkbcommon-devel pkg-config clang-deve
 default feature. To skip that toolchain, build without it:
 
 ```bash
-cargo build --no-default-features --features tray,overlay,hooks,recording,mcp,opus
+cargo build --no-default-features --features tray,overlay,hooks,recording,mcp,opus,gigaam-rten
 ```
 
 That is the minimal release build. Dropping `recording,mcp` too leaves out the recording
@@ -98,7 +98,7 @@ done
 # Release builds, full and minimal, with no instructions above the release CPU baseline
 GGML_NATIVE=OFF cargo build --release
 scripts/check-cpu-baseline.sh
-GGML_NATIVE=OFF cargo build --release --no-default-features --features tray,overlay,hooks,recording,mcp,opus
+GGML_NATIVE=OFF cargo build --release --no-default-features --features tray,overlay,hooks,recording,mcp,opus,gigaam-rten
 scripts/check-cpu-baseline.sh
 ```
 
