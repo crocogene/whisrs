@@ -371,7 +371,7 @@ impl Stream {
     /// final pass `frames` may exceed `true_count`: the tail is zero-padded
     /// and the true count rides in `feature_lengths` for masking, exactly
     /// as gigaam's own torch encoder pads it.
-    fn run_encoder(&mut self, frames: usize, true_count: usize, final_: bool) {
+    fn run_encoder(&mut self, frames: usize, true_count: usize, _final_: bool) {
         if frames == 0 {
             return;
         }
@@ -395,12 +395,8 @@ impl Stream {
         let mut input_specs: Vec<anyhow::Result<(rten::NodeId, ValueOrView)>> =
             Vec::with_capacity(2 + self.front.len());
         input_specs.push(f32_input(frontend, "features", &[1, n_mels, frames], &mel));
-        input_specs.push(i32_input(
-            frontend,
-            "feature_lengths",
-            &[1],
-            &[true_count as i32],
-        ));
+        let true_count_i = [true_count as i32];
+        input_specs.push(i32_input(frontend, "feature_lengths", &[1], &true_count_i));
         for (i, state) in self.front.iter().enumerate() {
             let shape = schema_shape(&models.json.frontend_states, i);
             input_specs.push(f32_input(frontend, &format!("front_{i}"), &shape, state));
@@ -454,9 +450,12 @@ impl Stream {
             &[1, enc_dim, enc_frames],
             &pre_encoded,
         ));
-        input_specs.push(i32_input(step, "feature_lengths", &[1], &[enc_len as i32]));
-        input_specs.push(i32_input(step, "position", &[1], &[self.position]));
-        input_specs.push(i32_input(step, "cache_valid", &[1], &[self.cache_valid]));
+        let enc_len_i = [enc_len as i32];
+        let position_i = [self.position];
+        let cache_valid_i = [self.cache_valid];
+        input_specs.push(i32_input(step, "feature_lengths", &[1], &enc_len_i));
+        input_specs.push(i32_input(step, "position", &[1], &position_i));
+        input_specs.push(i32_input(step, "cache_valid", &[1], &cache_valid_i));
         for (i, cache) in self.caches.iter().enumerate() {
             let shape = schema_shape(&models.json.step_states, i);
             input_specs.push(f32_input(step, &format!("cache_{i}"), &shape, cache));
@@ -676,11 +675,11 @@ impl Stream {
         let count = (frames - 1) * vad_mel.hop_length + vad_mel.n_fft;
         let feats = vad_mel.compute(&self.recent[..count]);
         let vad = &models.vad;
-        let inputs = inputs_vec(vec![
+        let frames_i = [frames as i32];
+        let Some(inputs) = inputs_vec(vec![
             f32_input(vad, "features", &[1, vad_mel.n_mels, frames], &feats),
-            i32_input(vad, "lengths", &[1], &[frames as i32]),
-        ]);
-        let Some(inputs) = inputs else {
+            i32_input(vad, "lengths", &[1], &frames_i),
+        ]) else {
             return 0.0;
         };
         let ids = output_ids(vad);

@@ -54,19 +54,18 @@ impl GigaamBackend {
     }
 
     fn models(&self) -> anyhow::Result<&Arc<Models>> {
-        self.models
-            .get_or_init(|| {
-                Models::load(Path::new(&self.model_path), self.head.as_deref())
-                    .map(Arc::new)
-                    .map_err(Arc::new)
-            })
-            .map_err(|e| {
-                anyhow::anyhow!(
-                    "GigaAM model bundle at {} unavailable: {e}. Export one with \
-                     contrib/gigaam/export.py.",
-                    self.model_path
-                )
-            })
+        match self.models.get_or_init(|| {
+            Models::load(Path::new(&self.model_path), self.head.as_deref())
+                .map(Arc::new)
+                .map_err(Arc::new)
+        }) {
+            Ok(models) => Ok(models),
+            Err(e) => Err(anyhow::anyhow!(
+                "GigaAM model bundle at {} unavailable: {e}. Export one with \
+                 contrib/gigaam/export.py.",
+                self.model_path
+            )),
+        }
     }
 }
 
