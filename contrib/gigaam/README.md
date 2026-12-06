@@ -2,7 +2,7 @@
 
 `local-gigaam` runs Sber's [GigaAM](https://github.com/salute-developers/GigaAM) `v4_rnnt`
 model **inside the whisrs daemon** through [RTen](https://github.com/robertknight/rten), a
-pure-Rust ONNX engine: no onnxruntime, no Python, nothing to keep running — inference is
+pure-Rust ONNX engine: no onnxruntime, no Python, nothing to keep running; inference is
 CPU-first and matches the torch model's output.
 
 This directory holds the one-time exporter. whisrs cannot run a PyTorch model directly, so
@@ -22,7 +22,7 @@ python export.py --out ~/.local/share/whisrs/gigaam-rten
 
 The bundle holds the streaming graphs (conv frontend, step encoder with cache
 in/outputs, the RNNT predictor and joint per head) and the VAD model, plus
-`model.json` — the mel parameters, streaming context, per-head vocabularies
+`model.json`: the mel parameters, streaming context, per-head vocabularies
 and decode limits the daemon reads. ~1.9 GB.
 
 Options: `--model multilingual_v2_rnnt` (21 languages), `--future-context-ms

@@ -265,8 +265,8 @@ too, run with `--endpointing` to type each phrase at a pause.
 ## Local GigaAM
 
 The `local-gigaam` backend runs Sber's open `v4_rnnt` model (Russian and English, MIT) in
-the daemon itself: streaming dictation types one utterance per pause — the GigaAM VAD ends
-each one — and recordings come back with per-segment timings from the same VAD's
+the daemon itself: streaming dictation types one utterance per pause (the GigaAM VAD ends
+each one) and recordings come back with per-segment timings from the same VAD's
 long-form segmentation. Inference is CPU-first, through
 [RTen](https://github.com/robertknight/rten), a pure-Rust ONNX engine: no onnxruntime and
 no Python at runtime.
