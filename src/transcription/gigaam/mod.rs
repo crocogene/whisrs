@@ -53,11 +53,7 @@ impl GigaamBackend {
 
     fn models(&self) -> anyhow::Result<&Arc<Models>> {
         self.models.get_or_try_init(|| {
-            Models::load(
-                Path::new(&self.model_path),
-                self.head.as_deref(),
-            )
-            .map_err(|e| {
+            Models::load(Path::new(&self.model_path), self.head.as_deref()).map_err(|e| {
                 anyhow::anyhow!(
                     "GigaAM model bundle at {} unavailable: {e}. Export one with \
                      contrib/gigaam/export.py.",
@@ -94,10 +90,9 @@ fn vad_speech_probs(models: &Models, wave: &[f32]) -> Vec<f32> {
         vad_mel.compute(&wave[sample_start..sample_start + sample_count])
     };
 
-    let window_steps =
-        (models.json.vad.window_sec * 16_000.0 / (models.json.vad.subsampling_factor * vad_mel.hop_length)
-            as f64)
-            .round() as usize;
+    let window_steps = (models.json.vad.window_sec * 16_000.0
+        / (models.json.vad.subsampling_factor * vad_mel.hop_length) as f64)
+        .round() as usize;
     let window = window_steps * models.json.vad.subsampling_factor as usize;
     let (complete, tail_frames) = (frames / window, frames % window);
 
@@ -119,17 +114,35 @@ fn vad_speech_probs(models: &Models, wave: &[f32]) -> Vec<f32> {
             }
         }
         let lengths = vec![window as i32; count / window];
-        probs.extend(vad_forward(&models.vad, &batch, mels, count / window, &lengths));
+        probs.extend(vad_forward(
+            &models.vad,
+            &batch,
+            mels,
+            count / window,
+            &lengths,
+        ));
     }
     if tail_frames > 0 {
         let tail = feature_frames(complete * window, tail_frames);
         let lengths = vec![tail_frames as i32];
-        probs.extend(vad_forward(&models.vad, &tail, vad_mel.n_mels, tail_frames, &lengths));
+        probs.extend(vad_forward(
+            &models.vad,
+            &tail,
+            vad_mel.n_mels,
+            tail_frames,
+            &lengths,
+        ));
     }
     probs
 }
 
-fn vad_forward(vad: &Model, features: &[f32], mels: usize, frames: usize, lengths: &[i32]) -> Vec<f32> {
+fn vad_forward(
+    vad: &Model,
+    features: &[f32],
+    mels: usize,
+    frames: usize,
+    lengths: &[i32],
+) -> Vec<f32> {
     use rten::{ValueOrView, ValueView};
     let mut inputs: Vec<(rten::NodeId, ValueOrView)> = Vec::with_capacity(2);
     if let Ok(id) = vad.node_id("features") {
@@ -144,7 +157,11 @@ fn vad_forward(vad: &Model, features: &[f32], mels: usize, frames: usize, length
     }
     let ids = vad.output_ids().to_vec();
     match vad.run(inputs, &ids, None) {
-        Ok(outputs) => match outputs.into_iter().next().map(|v| v.into_shape_vec::<f32, 2>()) {
+        Ok(outputs) => match outputs
+            .into_iter()
+            .next()
+            .map(|v| v.into_shape_vec::<f32, 2>())
+        {
             Some(Ok((_, data))) => data.iter().map(|&l| 1.0 / (1.0 + (-l).exp())).collect(),
             _ => {
                 warn!("GigaAM VAD produced no probabilities");
@@ -160,11 +177,7 @@ fn vad_forward(vad: &Model, features: &[f32], mels: usize, frames: usize, length
 
 /// Speech regions in seconds: hysteresis over the VAD probabilities
 /// (port of `gigaam.vad_utils.speech_timestamps`).
-fn speech_timestamps(
-    probs: &[f32],
-    step_sec: f64,
-    duration: f64,
-) -> Vec<(f64, f64)> {
+fn speech_timestamps(probs: &[f32], step_sec: f64, duration: f64) -> Vec<(f64, f64)> {
     const THRESHOLD: f32 = 0.5;
     const NEG_THRESHOLD: f32 = 0.35;
     const MIN_SPEECH_DURATION: f64 = 0.1;
@@ -233,12 +246,7 @@ fn segment_boundaries(
     boundaries.push((group_start, group_end));
     boundaries
         .into_iter()
-        .map(|(start, end)| {
-            (
-                (start - pad).max(0.0),
-                (end + pad).min(total),
-            )
-        })
+        .map(|(start, end)| ((start - pad).max(0.0), (end + pad).min(total)))
         .collect()
 }
 
@@ -317,10 +325,7 @@ impl TranscriptionBackend for GigaamBackend {
         _config: &TranscriptionConfig,
     ) -> anyhow::Result<()> {
         let models = Arc::clone(self.models()?);
-        info!(
-            "using in-process GigaAM ({} head)",
-            models.head_name
-        );
+        info!("using in-process GigaAM ({} head)", models.head_name);
         let result = tokio::task::spawn_blocking(move || {
             let mut stream = Stream::new(&models);
             while let Some(chunk) = audio_rx.blocking_recv() {

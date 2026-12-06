@@ -11,8 +11,8 @@ use tracing::{debug, info, warn};
 
 use super::asr_sidecar::AsrSidecarBackend;
 use super::deepgram::{DeepgramRestBackend, DeepgramStreamingBackend};
-use super::groq::GroqBackend;
 use super::gigaam::GigaamBackend;
+use super::groq::GroqBackend;
 use super::local_parakeet::ParakeetBackend;
 use super::local_vosk::VoskBackend;
 use super::local_whisper::LocalWhisperBackend;
@@ -267,9 +267,7 @@ pub fn create_backend_named(name: &str, config: &Config) -> Arc<dyn Transcriptio
             let head = gigaam
                 .map(|g| g.head.clone())
                 .unwrap_or_else(|| "e2e".to_string());
-            info!(
-                "using GigaAM transcription backend (model dir: {model_path}, head: {head})"
-            );
+            info!("using GigaAM transcription backend (model dir: {model_path}, head: {head})");
             Arc::new(GigaamBackend::new(&model_path, Some(&head)))
         }
         "asr-sidecar" | "asr" | "vibevoice" => Arc::new(asr_sidecar_backend(config)),

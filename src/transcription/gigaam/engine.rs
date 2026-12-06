@@ -277,7 +277,11 @@ impl Stream {
         }
 
         self.wave.extend_from_slice(&samples);
-        append_window(&mut self.recent, &samples, VAD_WINDOW_MS * SAMPLE_RATE / 1000);
+        append_window(
+            &mut self.recent,
+            &samples,
+            VAD_WINDOW_MS * SAMPLE_RATE / 1000,
+        );
         self.speech_ms += samples.len() as f32 * 1000.0 / SAMPLE_RATE as f32;
         self.since_vad_ms += samples.len() as f32 * 1000.0 / SAMPLE_RATE as f32;
 
@@ -672,8 +676,7 @@ fn rms_dbfs(samples: &[f32]) -> f32 {
     if samples.is_empty() {
         return -120.0;
     }
-    let rms =
-        (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
+    let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
     20.0 * rms.max(1e-9).log10()
 }
 

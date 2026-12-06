@@ -2358,7 +2358,10 @@ impl Config {
                     .as_ref()
                     .map(|g| g.model_path.clone())
                     .unwrap_or_else(default_local_gigaam_model_path);
-                if !std::path::Path::new(&model_path).join("model.json").exists() {
+                if !std::path::Path::new(&model_path)
+                    .join("model.json")
+                    .exists()
+                {
                     warnings.push(ConfigWarning {
                         message: format!(
                             "GigaAM backend selected but no exported model found at {model_path}.\n\
