@@ -33,9 +33,6 @@ use super::{
     StreamText, TranscriptionBackend, TranscriptionConfig, segments_by_phrase,
 };
 
-/// Base URL of the sidecar (`[local-gigaam] url`), without a path.
-const DEFAULT_URL: &str = "http://127.0.0.1:8767";
-
 /// How long a stream may stay silent before the read side gives up. The
 /// sidecar sends nothing while the VAD holds an utterance over silence, so
 /// this bounds a hung server, not a pause in speech.

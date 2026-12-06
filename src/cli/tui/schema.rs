@@ -656,10 +656,7 @@ const BACKEND: &[Field] = &[
         Kind::Suggest {
             unset: None,
             check: Some(check_url),
-            from: Source::List(&[
-                "http://127.0.0.1:8767",
-                "http://127.0.0.1:8772",
-            ]),
+            from: Source::List(&["http://127.0.0.1:8767"]),
         },
         "The GigaAM sidecar's base URL (contrib/asr-sidecars/gigaam): its /transcribe \
          and /stream endpoints are derived from it.",
