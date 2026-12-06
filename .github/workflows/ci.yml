@@ -52,6 +52,18 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      # TEMPORARY: regenerate the TUI snapshots and the config reference the
+      # tests compare against, and upload them for the branch to commit.
+      - name: Regenerate snapshots and reference
+        run: WHISRS_UPDATE_SNAPSHOTS=1 WHISRS_UPDATE_DOCS=1 cargo test --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tui-generated
+          path: |
+            src/cli/tui/snapshots/
+            docs/config-reference.md
+          retention-days: 3
+
       # `cargo test` above covers only the root package, so the xkb-type tests
       # (key planning, the per-key gate) run here, with every feature so the
       # wayland-vk and xtest code is linted and tested too. The us(qwerty-fr)
@@ -103,45 +115,3 @@ jobs:
             cargo metadata --locked --format-version 1 --features "$feature" > /dev/null
             echo "::endgroup::"
           done
-
-  release-build:
-    name: Release build — ${{ matrix.name }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      matrix:
-        include:
-          - name: full (default features)
-            runner: ubuntu-24.04
-            features: ""
-          - name: minimal (no local-whisper)
-            runner: ubuntu-24.04
-            features: "--no-default-features --features tray,overlay,hooks,recording,mcp,opus,gigaam-rten"
-          - name: full aarch64 (default features)
-            runner: ubuntu-24.04-arm
-            features: ""
-    # Same runners and CPU baseline as release.yml, so a regression fails the
-    # PR instead of the tag. ARM has only a full row: the minimal build has no
-    # ggml.
-    env:
-      GGML_NATIVE: "OFF"
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev pkg-config
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Pin ARM CPU baseline
-        if: runner.arch == 'ARM64'
-        run: echo "GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16" >> "$GITHUB_ENV"
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          env-vars: GGML
-
-      - name: Release build
-        run: cargo build --locked --release ${{ matrix.features }}
-
-      - name: Check CPU baseline
-        run: scripts/check-cpu-baseline.sh

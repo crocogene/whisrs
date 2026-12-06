@@ -241,6 +241,10 @@ pub const EDITOR_ONLY: &[&str] = &["local-vosk.model_path", "local-parakeet.mode
 pub const FREE_TEXT: &[(&str, &str)] = &[
     ("general.prompt", "free-form context in your own words"),
     (
+        "local-gigaam.model_path",
+        "a directory you exported yourself",
+    ),
+    (
         "general.llm_instruction",
         "an instruction in your own words",
     ),
@@ -1724,8 +1728,8 @@ mod tests {
             stale.is_empty(),
             "rows for keys that do not exist: {stale:?}"
         );
-        // All 21 top-level entries have a home.
-        assert_eq!(table.len(), 21);
+        // All 22 top-level entries have a home.
+        assert_eq!(table.len(), 22);
     }
 
     /// The field names `T`'s `Deserialize` declares: every one, an `Option`
