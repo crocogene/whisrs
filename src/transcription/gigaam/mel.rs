@@ -60,7 +60,7 @@ impl MelFrontend {
         let mut filterbank = vec![0f32; cfg.n_mels * n_freqs];
         for (band, fb_row) in filterbank.chunks_mut(n_freqs).enumerate() {
             for (bin, freq) in all_freqs.iter().enumerate() {
-                let lower = (f_pts[band] - freq) / (f_pts[band + 1] - f_pts[band]);
+                let lower = (freq - f_pts[band]) / (f_pts[band + 1] - f_pts[band]);
                 let upper = (f_pts[band + 2] - freq) / (f_pts[band + 2] - f_pts[band + 1]);
                 fb_row[bin] = lower.min(upper).max(0.0) as f32;
             }

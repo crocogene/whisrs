@@ -245,6 +245,7 @@ where
 /// `Cargo.toml` order.
 const FEATURES: [(&str, bool); 10] = [
     ("local-whisper", cfg!(feature = "local-whisper")),
+    ("gigaam-rten", cfg!(feature = "gigaam-rten")),
     ("tray", cfg!(feature = "tray")),
     ("overlay", cfg!(feature = "overlay")),
     ("hooks", cfg!(feature = "hooks")),
