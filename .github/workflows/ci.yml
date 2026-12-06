@@ -2,9 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, gigaam-rten, gigaam]
   pull_request:
     branches: [main]
+  # Manual runs on any branch: gh workflow run ci.yml --ref <branch>
+  workflow_dispatch:
 
 permissions:
   contents: read
