@@ -243,7 +243,7 @@ where
 
 /// Every cargo feature of whisrs and whether this build has it, in
 /// `Cargo.toml` order.
-const FEATURES: [(&str, bool); 10] = [
+const FEATURES: [(&str, bool); 11] = [
     ("local-whisper", cfg!(feature = "local-whisper")),
     ("gigaam-rten", cfg!(feature = "gigaam-rten")),
     ("tray", cfg!(feature = "tray")),
