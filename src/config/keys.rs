@@ -143,6 +143,9 @@ pub fn render_masked_toml(config: &Config) -> Result<String> {
     if let Some(s) = clone.asr_sidecar.as_mut() {
         s.api_key = s.api_key.as_ref().map(|key| mask_api_key(key));
     }
+    if let Some(g) = clone.local_gigaam.as_mut() {
+        g.api_key = g.api_key.as_ref().map(|key| mask_api_key(key));
+    }
     if let Some(l) = clone.llm.as_mut() {
         l.api_key = mask_api_key(&l.api_key);
     }
@@ -205,7 +208,7 @@ mod tests {
         }
         assert_eq!(
             with_key.len(),
-            7,
+            8,
             "the struct scan found {with_key:?}; it only sees column-0 `pub struct` \
              in types.rs and llm.rs, so a key-bearing struct that moved elsewhere is \
              invisible here and would pass vacuously"
@@ -266,8 +269,8 @@ mod tests {
         }
         assert_eq!(
             fields.len(),
-            7,
-            "expected 7 key-bearing sections, found {fields:?}; update this count \
+            8,
+            "expected 8 key-bearing sections, found {fields:?}; update this count \
              deliberately once the new section is masked above"
         );
     }
@@ -287,6 +290,8 @@ api_key = "groq-SECRET-bbbb"
 api_key = "openai-SECRET-cccc"
 [asr-sidecar]
 api_key = "sidecar-SECRET-dddd"
+[local-gigaam]
+api_key = "gigaam-SECRET-hhhh"
 [openai-compatible-realtime]
 api_key = "realtime-SECRET-eeee"
 [llm]
@@ -308,7 +313,7 @@ api_key = "tts-SECRET-gggg"
             7,
             "every section must still print a masked api_key:\n{rendered}"
         );
-        for tail in ["aaaa", "bbbb", "cccc", "dddd", "eeee", "ffff", "gggg"] {
+        for tail in ["aaaa", "bbbb", "cccc", "dddd", "eeee", "ffff", "gggg", "hhhh"] {
             assert!(
                 rendered.contains(&format!("****{tail}")),
                 "`{tail}` section is missing its masked key:\n{rendered}"
