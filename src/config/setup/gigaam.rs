@@ -93,7 +93,7 @@ pub fn download_from(
     // [`has_bundle`]: the models folder, under `gigaam-<name>`.
     let dir = bundle_dir(models_dir, model.name);
     let failed = |why: String| DownloadError::Failed(why);
-    skeleton::write_into(dir)
+    skeleton::write_into(&dir)
         .map_err(|e| failed(format!("failed to write the graph skeleton: {e}")))?;
     let total = model.bytes();
     let mut done: u64 = 0;
@@ -111,7 +111,7 @@ pub fn download_from(
             base_url,
             file,
             *size,
-            dir,
+            &dir,
             id,
             |d, _| on_progress(done + d, Some(total)),
             cancel,
@@ -119,7 +119,7 @@ pub fn download_from(
         done += size;
         on_progress(done, Some(total));
     }
-    let part = part_path(dir, "weights.data", id);
+    let part = part_path(&dir, "weights.data", id);
     let dest = dir.join("weights.data");
     let result = (|| -> Result<(), DownloadError> {
         let mut out = File::create(&part)
