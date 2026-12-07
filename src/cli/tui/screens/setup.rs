@@ -844,12 +844,19 @@ impl Setup {
         &catalog::GIGAAM_MODELS[self.gigaam]
     }
 
-    /// Whether GigaAM's bundle for the model picked is whole.
+    /// Whether GigaAM's bundle for the model picked is whole, at the path
+    /// the form holds (an empty one means the default location, as the
+    /// daemon reads it).
     pub fn has_gigaam_bundle(&self) -> bool {
-        gigaam::has_bundle(
-            &gigaam::bundle_dir(&self.models, self.gigaam_model().name),
-            self.gigaam_model(),
-        )
+        let dir = self
+            .editor
+            .form
+            .effective("local-gigaam.model_path")
+            .and_then(Value::as_str)
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| gigaam::bundle_dir(&self.models, self.gigaam_model().name));
+        gigaam::has_bundle(&dir, self.gigaam_model())
     }
 
     /// The key the step tests with `t`.

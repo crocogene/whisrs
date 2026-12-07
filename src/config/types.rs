@@ -2357,17 +2357,26 @@ impl Config {
                     .local_gigaam
                     .as_ref()
                     .map(|g| g.model_path.clone())
+                    .filter(|p| !p.trim().is_empty())
                     .unwrap_or_else(default_local_gigaam_model_path);
-                if !std::path::Path::new(&model_path)
+                let message = if std::path::Path::new(&model_path)
                     .join("model.json")
                     .exists()
                 {
-                    warnings.push(ConfigWarning {
-                        message: format!(
-                            "GigaAM backend selected but no exported model found at {model_path}.\n\
-                             Export one with contrib/gigaam/export.py."
-                        ),
-                    });
+                    None
+                } else if std::path::Path::new(&model_path).exists() {
+                    Some(format!(
+                        "GigaAM backend selected but {model_path} holds no model.json.\n\
+                         Run 'whisrs setup', whose model step downloads it."
+                    ))
+                } else {
+                    Some(format!(
+                        "GigaAM backend selected but no model at {model_path}.\n\
+                         Run 'whisrs setup', whose model step downloads it."
+                    ))
+                };
+                if let Some(message) = message {
+                    warnings.push(ConfigWarning { message });
                 }
             }
             "asr-sidecar" | "asr" | "vibevoice" => {
@@ -6323,6 +6332,60 @@ mod tests {
                  streaming warning expected: {warnings:?}"
             );
         }
+    }
+
+    /// `local-gigaam` warns until a bundle is where the config points: an
+    /// empty path means the default location (as the daemon reads it), and
+    /// the warning names that instead of a blank.
+    #[test]
+    fn config_validate_gigaam_warns_until_a_bundle_is_there() {
+        let gigaam_at = |model_path: String| {
+            let mut config = validatable_config("local-gigaam");
+            config.local_gigaam = Some(LocalGigaamConfig {
+                model_path,
+                head: "e2e".into(),
+            });
+            config
+        };
+        let gigaam_warnings = |config: &Config| -> Vec<String> {
+            config
+                .validate()
+                .unwrap()
+                .into_iter()
+                .map(|w| w.message)
+                .filter(|m| m.contains("GigaAM"))
+                .collect()
+        };
+
+        // A whole bundle: no warning.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("model.json"), "{}").unwrap();
+        assert!(
+            gigaam_warnings(&gigaam_at(dir.path().to_string_lossy().into_owned())).is_empty(),
+            "the bundle is there"
+        );
+
+        // An empty directory: the warning says what is missing.
+        let empty = tempfile::tempdir().unwrap();
+        let warnings = gigaam_warnings(&gigaam_at(empty.path().to_string_lossy().into_owned()));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("holds no model.json"), "{warnings:?}");
+
+        // A directory that is not there at all: the warning says so.
+        let warnings = gigaam_at("/nonexistent/gigaam".into());
+        let warnings = gigaam_warnings(&warnings);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("no model at"), "{warnings:?}");
+
+        // An empty path is the default location, and the warning names it
+        // rather than a blank.
+        let warnings = gigaam_warnings(&gigaam_at(String::new()));
+        assert!(
+            warnings
+                .iter()
+                .all(|w| w.contains(&default_local_gigaam_model_path()) && !w.contains("at .")),
+            "{warnings:?}"
+        );
     }
 
     // `is_unsegmented` re-implements `SegmentationMode::parse` because the
