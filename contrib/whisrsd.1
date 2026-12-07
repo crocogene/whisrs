@@ -13,7 +13,7 @@ keyboard.
 The daemon listens on a Unix domain socket for commands from the
 .BR whisrs (1)
 CLI client. It runs as a long-lived process, either standalone or as a
-systemd or OpenRC user service.
+systemd, OpenRC or dinit user service.
 .PP
 On startup, the daemon:
 .IP \(bu 2
@@ -89,7 +89,7 @@ A switch to base is refused too while
 .I config.toml
 does not load. Otherwise the daemon writes the active name, notifies,
 answers, and restarts on it: through its service when it runs as one
-(systemd or OpenRC), else by starting itself again with the same arguments.
+(systemd, OpenRC or dinit), else by starting itself again with the same arguments.
 Either way a recording in progress is finalized first, and the restart
 runs the binary installed now, so an upgrade takes effect. Until the restart,
 anything that would start a dictation, command mode, a read\-aloud, a

@@ -1,14 +1,7 @@
 //! Init-system abstraction for controlling the whisrs user service.
 //!
 //! whisrs is a per-session daemon, so it is managed by whatever runs the
-//! user's *session* services: systemd or OpenRC, both supported.
-//!
-//! Everything init-specific lives here: detection, the control commands, and
-//! the command strings shown in help text. Callers ask the detected
-//! [`ServiceManager`] what to do rather than hardcoding a command. The daemon
-//! restarts itself (a profile switch, the tray's Restart Daemon) only through
-//! [`restart_self`]: its service manager when it runs under its service, else
-//! a re-exec of its own binary.
+//! user's *session* services: systemd, OpenRC, or dinit, all supported.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,6 +12,9 @@ pub const SYSTEMD_UNIT: &str = "whisrs.service";
 /// OpenRC service name, as installed under `~/.config/rc/init.d`.
 pub const OPENRC_SERVICE: &str = "whisrs";
 
+/// dinit service name, as installed under `~/.config/dinit.d`.
+pub const DINIT_SERVICE: &str = "whisrs";
+
 /// Which init system manages the user's session services.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceManager {
@@ -26,6 +22,8 @@ pub enum ServiceManager {
     Systemd,
     /// OpenRC in user mode, driven by `rc-service --user` (OpenRC >= 0.55).
     OpenRc,
+    /// dinit user daemon, driven by `dinitctl`.
+    Dinit,
     /// Neither detected — the daemon has to be started by hand.
     None,
 }
@@ -49,16 +47,26 @@ pub enum RestartOutcome {
 impl ServiceManager {
     /// Detect the init system managing this session.
     ///
-    /// Both systemd and OpenRC advertise themselves with a runtime directory,
-    /// which is more reliable than looking for the client binaries on `$PATH`:
-    /// `systemctl` is often installed on non-systemd machines as a dependency
-    /// of some other package, and would otherwise produce a false positive.
+    /// dinit advertises itself with its control socket in the user's
+    /// runtime directory — the strongest signal, since it says a dinit
+    /// daemon is running this very session. systemd and OpenRC advertise
+    /// themselves with a runtime directory under `/run`, which is more
+    /// reliable than looking for the client binaries on `$PATH`:
+    /// `systemctl` is often installed on non-systemd machines as a
+    /// dependency of some other package, and would otherwise produce a
+    /// false positive.
     pub fn detect() -> Self {
-        Self::detect_in(Path::new("/run"))
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        Self::detect_in(Path::new("/run"), runtime.as_deref())
     }
 
-    /// [`Self::detect`] against an arbitrary `/run`, so tests can fake it.
-    fn detect_in(run_dir: &Path) -> Self {
+    /// [`Self::detect`] against an arbitrary `/run` and user runtime
+    /// directory, so tests can fake it.
+    fn detect_in(run_dir: &Path, runtime_dir: Option<&Path>) -> Self {
+        // `dinitctl`'s control socket: a dinit daemon runs this session.
+        if runtime_dir.is_some_and(|dir| dir.join("dinitctl").exists()) {
+            return Self::Dinit;
+        }
         // sd_booted(3): this directory exists if and only if the system was
         // booted with systemd.
         if run_dir.join("systemd/system").is_dir() {
@@ -75,6 +83,7 @@ impl ServiceManager {
         match self {
             Self::Systemd => "systemd",
             Self::OpenRc => "OpenRC",
+            Self::Dinit => "dinit",
             Self::None => "no service manager",
         }
     }
@@ -98,6 +107,11 @@ impl ServiceManager {
             // `rc-service --user -e <svc>` exits 0 when the init script
             // exists, 1 when it does not.
             Self::OpenRc => run_ok("rc-service", &["--user", "-e", OPENRC_SERVICE]),
+            // dinit has no is-enabled to ask; the service file in the
+            // user's dinit.d is what `dinitctl enable` needs.
+            Self::Dinit => self
+                .unit_dir()
+                .is_some_and(|dir| dir.join(DINIT_SERVICE).is_file()),
             Self::None => false,
         }
     }
@@ -116,6 +130,7 @@ impl ServiceManager {
             }
             // `status` exits 0 when started and 3 when stopped.
             Self::OpenRc => run_ok("rc-service", &["--user", OPENRC_SERVICE, "status"]),
+            Self::Dinit => run_ok("dinitctl", &["status", DINIT_SERVICE]),
             Self::None => false,
         }
     }
@@ -131,6 +146,7 @@ impl ServiceManager {
         let ok = match self {
             Self::Systemd => run_ok("systemctl", &["--user", "restart", SYSTEMD_UNIT]),
             Self::OpenRc => run_ok("rc-service", &["--user", OPENRC_SERVICE, "restart"]),
+            Self::Dinit => run_ok("dinitctl", &["restart", DINIT_SERVICE]),
             Self::None => return RestartOutcome::NoService,
         };
         if ok {
@@ -174,6 +190,7 @@ impl ServiceManager {
                 &["--user", "restart", "--no-block", SYSTEMD_UNIT],
             )),
             Self::OpenRc => Some(("rc-service", &["--user", OPENRC_SERVICE, "restart"])),
+            Self::Dinit => Some(("dinitctl", &["restart", DINIT_SERVICE])),
             Self::None => None,
         }
     }
@@ -188,6 +205,7 @@ impl ServiceManager {
             Self::OpenRc => {
                 Some("rc-update --user add whisrs default && rc-service --user whisrs start")
             }
+            Self::Dinit => Some("dinitctl enable whisrs && dinitctl start whisrs"),
             Self::None => None,
         }
     }
@@ -197,6 +215,7 @@ impl ServiceManager {
         match self {
             Self::Systemd => Some("systemctl --user restart whisrs.service"),
             Self::OpenRc => Some("rc-service --user whisrs restart"),
+            Self::Dinit => Some("dinitctl restart whisrs"),
             Self::None => None,
         }
     }
@@ -206,6 +225,7 @@ impl ServiceManager {
         match self {
             Self::Systemd => Some("systemctl --user status whisrs.service"),
             Self::OpenRc => Some("rc-service --user whisrs status"),
+            Self::Dinit => Some("dinitctl status whisrs"),
             Self::None => None,
         }
     }
@@ -221,6 +241,7 @@ impl ServiceManager {
         match self {
             Self::Systemd => Some(config.join("systemd/user")),
             Self::OpenRc => Some(config.join("rc/init.d")),
+            Self::Dinit => Some(config.join("dinit.d")),
             Self::None => None,
         }
     }
@@ -449,7 +470,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join("systemd/system")).unwrap();
         assert_eq!(
-            ServiceManager::detect_in(tmp.path()),
+            ServiceManager::detect_in(tmp.path(), None),
             ServiceManager::Systemd
         );
     }
@@ -459,15 +480,46 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join("openrc")).unwrap();
         assert_eq!(
-            ServiceManager::detect_in(tmp.path()),
+            ServiceManager::detect_in(tmp.path(), None),
             ServiceManager::OpenRc
+        );
+    }
+
+    #[test]
+    fn detects_dinit_from_the_runtime_socket() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("systemd/system")).unwrap();
+        let runtime = tempfile::tempdir().unwrap();
+        std::fs::write(runtime.path().join("dinitctl"), b"").unwrap();
+        // The session's own dinit wins over the system's systemd marker.
+        assert_eq!(
+            ServiceManager::detect_in(tmp.path(), Some(runtime.path())),
+            ServiceManager::Dinit
+        );
+        // A runtime directory without the socket changes nothing.
+        let bare = tempfile::tempdir().unwrap();
+        assert_eq!(
+            ServiceManager::detect_in(tmp.path(), Some(bare.path())),
+            ServiceManager::Systemd
+        );
+        assert_eq!(
+            ServiceManager::detect_in(Path::new("/nonexistent"), Some(runtime.path())),
+            ServiceManager::Dinit
         );
     }
 
     #[test]
     fn detects_none_when_no_marker_present() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(ServiceManager::detect_in(tmp.path()), ServiceManager::None);
+        let runtime = tempfile::tempdir().unwrap();
+        assert_eq!(
+            ServiceManager::detect_in(tmp.path(), Some(runtime.path())),
+            ServiceManager::None
+        );
+        assert_eq!(
+            ServiceManager::detect_in(tmp.path(), None),
+            ServiceManager::None
+        );
     }
 
     #[test]
@@ -478,7 +530,7 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join("systemd/system")).unwrap();
         std::fs::create_dir_all(tmp.path().join("openrc")).unwrap();
         assert_eq!(
-            ServiceManager::detect_in(tmp.path()),
+            ServiceManager::detect_in(tmp.path(), None),
             ServiceManager::Systemd
         );
     }
@@ -612,6 +664,7 @@ mod tests {
         for (mgr, tool) in [
             (ServiceManager::Systemd, "systemctl"),
             (ServiceManager::OpenRc, "rc-service"),
+            (ServiceManager::Dinit, "dinitctl"),
         ] {
             assert!(mgr.restart_hint().unwrap().contains(tool));
             assert!(mgr.status_hint().unwrap().contains(tool));

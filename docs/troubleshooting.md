@@ -146,6 +146,16 @@ rc-update --user add whisrs default
 rc-service --user whisrs start
 ```
 
+dinit user services are managed by a running `dinitctl` daemon (its socket,
+`$XDG_RUNTIME_DIR/dinitctl`, is how whisrs detects it). dinit starts services
+with the PATH of its own daemon, so point `command` at the installed `whisrsd`:
+
+```bash
+install -Dm644 contrib/dinit/whisrs ~/.config/dinit.d/whisrs
+sed -i "s|^command = .*|command = $(command -v whisrsd)|" ~/.config/dinit.d/whisrs
+dinitctl enable whisrs && dinitctl start whisrs
+```
+
 If it fails, check the logs: `journalctl --user -u whisrs.service` under systemd,
 `$XDG_STATE_HOME/whisrs/whisrsd.log` (default `~/.local/state/whisrs/whisrsd.log`)
 under OpenRC. Or run `RUST_LOG=debug whisrsd` in the foreground.

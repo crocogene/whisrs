@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use super::Run;
-use crate::service::{ServiceManager, OPENRC_SERVICE, SYSTEMD_UNIT};
+use crate::service::{ServiceManager, DINIT_SERVICE, OPENRC_SERVICE, SYSTEMD_UNIT};
 
 /// What is at the service file's path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +37,7 @@ pub fn path(manager: ServiceManager) -> Option<PathBuf> {
     match manager {
         ServiceManager::Systemd => Some(dir.join(SYSTEMD_UNIT)),
         ServiceManager::OpenRc => Some(dir.join(OPENRC_SERVICE)),
+        ServiceManager::Dinit => Some(dir.join(DINIT_SERVICE)),
         ServiceManager::None => None,
     }
 }
@@ -107,6 +108,7 @@ pub fn write(
     let contrib_name = match manager {
         ServiceManager::Systemd => "whisrs.service",
         ServiceManager::OpenRc => "openrc/whisrs.initd",
+        ServiceManager::Dinit => "dinit/whisrs",
         ServiceManager::None => anyhow::bail!("no service manager to write a service for"),
     };
     if let Some(dir) = dest.parent() {
@@ -120,6 +122,13 @@ pub fn write(
         Some(src) if manager == ServiceManager::Systemd => {
             let contents = fs::read_to_string(&src).context("failed to read service file")?;
             fs::write(dest, rewrite_exec_start(&contents, whisrsd))
+                .context("failed to write service file")?;
+        }
+        // dinit starts services with the PATH of its own daemon, which
+        // rarely has ~/.cargo/bin, so its service is always written with
+        // the absolute command path.
+        _ if manager == ServiceManager::Dinit => {
+            fs::write(dest, dinit_service_contents(whisrsd))
                 .context("failed to write service file")?;
         }
         Some(src) => {
@@ -202,6 +211,8 @@ pub fn enable(manager: ServiceManager, run: Run) -> Result<()> {
         }
         ServiceManager::OpenRc => run("rc-update", &["--user", "add", OPENRC_SERVICE, "default"])
             .and_then(|()| run("rc-service", &["--user", OPENRC_SERVICE, "start"])),
+        ServiceManager::Dinit => run("dinitctl", &["enable", DINIT_SERVICE])
+            .and_then(|()| run("dinitctl", &["start", DINIT_SERVICE])),
         ServiceManager::None => Err("no service manager".to_string()),
     };
     result.map_err(|why| {
@@ -413,6 +424,18 @@ fn systemd_unit_contents(whisrsd_path: &str) -> String {
 /// supervision and session-environment recovery, which the daemon cannot work
 /// without, but drops the conf.d tunables. Users who want those should install
 /// the full script from contrib.
+/// A dinit service running `whisrsd`, with the absolute command path:
+/// dinit starts services with the PATH of its own daemon, which rarely
+/// has ~/.cargo/bin.
+fn dinit_service_contents(whisrsd_path: &str) -> String {
+    format!(
+        "# whisrs: voice-to-text dictation (per-session daemon)\n\
+         type = process\n\
+         command = {whisrsd_path}\n\
+         restart = true\n"
+    )
+}
+
 fn openrc_initd_contents(whisrsd_path: &str) -> String {
     format!(
         "#!/sbin/openrc-run\n\

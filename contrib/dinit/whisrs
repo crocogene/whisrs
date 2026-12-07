@@ -1,0 +1,7 @@
+# whisrs: voice-to-text dictation (per-session daemon)
+# dinit starts services with the PATH of its own daemon, which rarely has
+# ~/.cargo/bin, so make `command` absolute before starting (setup does; see
+# docs/troubleshooting.md).
+type = process
+command = whisrsd
+restart = true

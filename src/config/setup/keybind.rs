@@ -76,20 +76,100 @@ pub fn config_file(compositor: &Compositor, config_dir: &Path) -> Option<PathBuf
     match compositor {
         Compositor::Hyprland => Some(config_dir.join("hypr/hyprland.conf")),
         Compositor::Sway => Some(config_dir.join("sway/config")),
+        Compositor::Other(name) if name == "niri" => Some(config_dir.join("niri/config.kdl")),
         _ => None,
     }
 }
 
 /// Whether `compositor`'s config under `config_dir` binds whisrs; `None` for
-/// a compositor whisrs does not write to.
+/// a compositor whisrs does not write to. Configs that pull other files in
+/// (niri's `include`, Hyprland's `source`) are followed: the binding may
+/// live in any of them.
 pub fn status(compositor: &Compositor, config_dir: &Path) -> Option<Binding> {
     let path = config_file(compositor, config_dir)?;
-    Some(match std::fs::read_to_string(&path) {
-        Ok(contents) if contents.contains("whisrs toggle") => Binding::Bound(path),
-        Ok(_) => Binding::Unbound(path),
-        // Unreadable counts as missing: there is nothing to append to.
-        Err(_) => Binding::NoFile(path),
+    Some(if bound_in(compositor, &path, 0) {
+        Binding::Bound(path)
+    } else if path.exists() {
+        Binding::Unbound(path)
+    } else {
+        Binding::NoFile(path)
     })
+}
+
+/// Whether `path` or anything it includes binds whisrs, to `depth` includes
+/// deep (a safety net against include loops).
+fn bound_in(compositor: &Compositor, path: &Path, depth: usize) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    if binding_in(compositor, &contents) {
+        return true;
+    }
+    for included in include_targets(&contents) {
+        if bound_in(
+            compositor,
+            &resolve_include(path.parent(), &included),
+            depth + 1,
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `contents` binds whisrs. Hyprland and Sway write
+/// `exec whisrs toggle`, so the plain pair of words is theirs; niri quotes
+/// the command (`spawn "whisrs" "toggle"`), so its lines are matched by
+/// both words on one line, whatever the key they are bound to.
+fn binding_in(compositor: &Compositor, contents: &str) -> bool {
+    match compositor {
+        Compositor::Other(name) if name == "niri" => contents
+            .lines()
+            .any(|line| line.contains("whisrs") && line.contains("toggle")),
+        _ => contents.contains("whisrs toggle"),
+    }
+}
+
+/// The files `contents` pulls in: niri's `include "path"` and Hyprland's
+/// `source = path`.
+fn include_targets(contents: &str) -> Vec<String> {
+    contents
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let target = if let Some(rest) = line.strip_prefix("include ") {
+                rest.trim().trim_matches('"').to_string()
+            } else {
+                let rest = line
+                    .strip_prefix("source")?
+                    .trim_start()
+                    .strip_prefix('=')?;
+                rest.trim().trim_matches('"').to_string()
+            };
+            (!target.is_empty()).then_some(target)
+        })
+        .collect()
+}
+
+/// Where an included path points: `~` as the home, a relative path against
+/// the directory of the file that includes it.
+fn resolve_include(parent: Option<&Path>, target: &str) -> PathBuf {
+    let target = if let Some(rest) = target.strip_prefix("~/") {
+        let Some(home) = dirs::home_dir() else {
+            return PathBuf::from(target);
+        };
+        home.join(rest)
+    } else {
+        PathBuf::from(target)
+    };
+    if target.is_absolute() {
+        target
+    } else {
+        parent.unwrap_or(Path::new(".")).join(target)
+    }
 }
 
 /// The keys the binding uses, as people say them.
@@ -100,11 +180,15 @@ pub fn keys(compositor: &Compositor) -> &'static str {
     }
 }
 
-/// The binding line for `compositor`, running `whisrs`.
+/// The binding for `compositor`, running `whisrs`. niri's is a whole
+/// `binds` section: its config merges several of them.
 pub fn line(compositor: &Compositor, whisrs: &str) -> Option<String> {
     match compositor {
         Compositor::Hyprland => Some(format!("bind = $mainMod, W, exec, {whisrs} toggle")),
         Compositor::Sway => Some(format!("bindsym $mod+w exec {whisrs} toggle")),
+        Compositor::Other(name) if name == "niri" => Some(format!(
+            "binds {{\n    Mod+W {{ spawn \"{whisrs}\" \"toggle\"; }}\n}}"
+        )),
         _ => None,
     }
 }
@@ -123,7 +207,7 @@ pub fn append(compositor: &Compositor, path: &Path, whisrs: &str) -> Result<Path
     })?;
     let contents = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read {}", path.display()))?;
-    if contents.contains("whisrs toggle") {
+    if bound_in(compositor, path, 0) {
         return Ok(path.to_path_buf());
     }
     let mut file = std::fs::OpenOptions::new()
@@ -212,5 +296,69 @@ mod tests {
         assert!(append(&kde, &dir.path().join("kde"), "whisrs").is_err());
         assert!(append(&hypr, &dir.path().join("none.conf"), "whisrs").is_err());
         assert!(!dir.path().join("none.conf").exists());
+    }
+
+    /// niri: the config is found, a binding in an included file counts,
+    /// and appending writes a `binds` section the checker then sees.
+    #[test]
+    fn a_niri_binding_is_found_through_includes_and_appended_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let niri = Compositor::Other("niri".into());
+        let conf = dir.path().join("niri/config.kdl");
+        let binds = dir.path().join("niri/binds.kdl");
+        assert_eq!(
+            status(&niri, dir.path()),
+            Some(Binding::NoFile(conf.clone()))
+        );
+        std::fs::create_dir_all(conf.parent().unwrap()).unwrap();
+        std::fs::write(&conf, "include \"binds.kdl\"\n").unwrap();
+        // The include pulls a file that binds whisrs its own way.
+        std::fs::write(
+            &binds,
+            "binds {\n    Alt_R { spawn \"whisrs\" \"toggle\"; }\n}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            status(&niri, dir.path()),
+            Some(Binding::Bound(conf.clone()))
+        );
+        // Bound through the include: an append writes nothing.
+        append(&niri, &conf, "whisrs").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&conf).unwrap(),
+            "include \"binds.kdl\"\n"
+        );
+
+        // No binding anywhere: the appended binds section is found after.
+        std::fs::write(&binds, "binds {\n    Mod+T { spawn \"foot\"; }\n}\n").unwrap();
+        assert_eq!(
+            status(&niri, dir.path()),
+            Some(Binding::Unbound(conf.clone()))
+        );
+        append(&niri, &conf, "whisrs").unwrap();
+        assert!(std::fs::read_to_string(&conf).unwrap().contains("binds {"));
+        assert_eq!(
+            status(&niri, dir.path()),
+            Some(Binding::Bound(conf.clone()))
+        );
+    }
+
+    /// Hyprland's `source =` is followed the same way.
+    #[test]
+    fn a_hyprland_source_is_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let hypr = Compositor::Hyprland;
+        let conf = dir.path().join("hypr/hyprland.conf");
+        std::fs::create_dir_all(conf.parent().unwrap()).unwrap();
+        std::fs::write(&conf, "source = ./binds.conf\n").unwrap();
+        std::fs::write(
+            dir.path().join("hypr/binds.conf"),
+            "bind = SUPER, W, exec, whisrs toggle\n",
+        )
+        .unwrap();
+        assert_eq!(
+            status(&hypr, dir.path()),
+            Some(Binding::Bound(conf.clone()))
+        );
     }
 }

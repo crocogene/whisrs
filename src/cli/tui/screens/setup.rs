@@ -2275,7 +2275,9 @@ impl Setup {
             (ServiceManager::None, _) => CheckRow {
                 label: "service",
                 mark: Mark::Look,
-                text: "neither systemd nor OpenRC: start whisrsd & from your session".into(),
+                text: "no service manager detected (systemd, OpenRC, dinit): start whisrsd \
+                       & from your session"
+                    .into(),
                 fix: None,
             },
             (manager, UnitFile::Missing) => CheckRow {

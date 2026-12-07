@@ -157,7 +157,7 @@ enum SubCmd {
         #[arg(long, value_name = "PATH")]
         socket: Option<std::path::PathBuf>,
     },
-    /// Restart the whisrs daemon (uses the systemd or OpenRC user service when present)
+    /// Restart the whisrs daemon (uses the systemd, OpenRC or dinit user service when present)
     Restart,
     /// Record your mic and the system audio, then turn them into a transcript
     #[cfg(feature = "recording")]
@@ -581,7 +581,7 @@ fn cmd_restart() -> anyhow::Result<()> {
                      \x20 pkill whisrsd; sleep 0.2; whisrsd &",
                     manager.name()
                 ),
-                None => "No service manager detected (neither systemd nor OpenRC).\n\
+                None => "No service manager detected (neither systemd, OpenRC nor dinit).\n\
                      \n\
                      Restart the daemon manually:\n\
                      \n\
