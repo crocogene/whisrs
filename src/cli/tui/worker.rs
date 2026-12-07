@@ -348,9 +348,10 @@ impl Workers {
         });
     }
 
-    /// Download the GigaAM weights of the model called `name` into `dir`
-    /// as download `id` (the `.part`s are `gigaam::part_paths`); its
-    /// progress and end come back as [`Msg::Download`], tagged `id`.
+    /// Download the GigaAM weights of the model called `name` into the
+    /// bundle under the models folder `dir` (`gigaam::bundle_dir`; the
+    /// `.part`s are `gigaam::part_paths`); its progress and end come back
+    /// as [`Msg::Download`], tagged `id`.
     pub fn download_gigaam(&self, name: String, dir: PathBuf, id: u64) {
         let Some(model) = whisrs::config::catalog::gigaam_model(&name) else {
             return;

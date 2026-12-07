@@ -66,16 +66,17 @@ pub fn has_bundle(dir: &Path, model: &GigaamModel) -> bool {
     dir.join("weights.data").is_file()
 }
 
-/// Download the weights of `model` into its bundle directory in `dir`;
-/// the directory. `on_progress` hears the bytes so far and the total;
-/// `cancel` stops it between reads.
+/// Download the weights of `model` into its bundle directory,
+/// `dir`/`gigaam-<name>` (`dir` is the models folder); the bundle
+/// directory. `on_progress` hears the bytes so far and the total; `cancel`
+/// stops it between reads.
 pub fn download(
     model: &GigaamModel,
-    dir: &Path,
+    models_dir: &Path,
     on_progress: impl FnMut(u64, Option<u64>),
     cancel: &AtomicBool,
 ) -> Result<PathBuf, DownloadError> {
-    download_from(BASE_URL, model, dir, next_id(), on_progress, cancel)
+    download_from(BASE_URL, model, models_dir, next_id(), on_progress, cancel)
 }
 
 /// [`download`] from `base_url` instead of the huggingface repo, as
@@ -83,11 +84,14 @@ pub fn download(
 pub fn download_from(
     base_url: &str,
     model: &GigaamModel,
-    dir: &Path,
+    models_dir: &Path,
     id: u64,
     mut on_progress: impl FnMut(u64, Option<u64>),
     cancel: &AtomicBool,
 ) -> Result<PathBuf, DownloadError> {
+    // The bundle lives at one place and one place only, here and in
+    // [`has_bundle`]: the models folder, under `gigaam-<name>`.
+    let dir = bundle_dir(models_dir, model.name);
     let failed = |why: String| DownloadError::Failed(why);
     skeleton::write_into(dir)
         .map_err(|e| failed(format!("failed to write the graph skeleton: {e}")))?;
@@ -290,12 +294,13 @@ mod tests {
         let bodies = bodies();
         let (base, asked) = serve(bodies.clone(), 200);
         let dir = tempfile::tempdir().unwrap();
-        let bundle = dir.path().join("gigaam-test");
+        let models = dir.path();
+        let bundle = bundle_dir(models, model().name);
         let mut seen = Vec::new();
         let saved = download_from(
             &base,
             &model(),
-            &bundle,
+            models,
             1,
             |done, total| seen.push((done, total)),
             &AtomicBool::new(false),
@@ -323,13 +328,14 @@ mod tests {
         let bodies = bodies();
         let (base, asked) = serve(vec![bodies[1].clone()], 200);
         let dir = tempfile::tempdir().unwrap();
-        let bundle = dir.path().join("gigaam-test");
+        let models = dir.path();
+        let bundle = bundle_dir(models, model().name);
         fs::create_dir_all(&bundle).unwrap();
         fs::write(bundle.join("model.safetensors"), &bodies[0]).unwrap();
         download_from(
             &base,
             &model(),
-            &bundle,
+            models,
             5,
             |_, _| {},
             &AtomicBool::new(false),
@@ -344,11 +350,12 @@ mod tests {
     fn a_short_download_fails_and_leaves_nothing() {
         let (base, _asked) = serve(vec![vec![7u8; 100]], 200);
         let dir = tempfile::tempdir().unwrap();
-        let bundle = dir.path().join("gigaam-test");
+        let models = dir.path();
+        let bundle = bundle_dir(models, model().name);
         let result = download_from(
             &base,
             &model(),
-            &bundle,
+            models,
             2,
             |_, _| {},
             &AtomicBool::new(false),
@@ -375,11 +382,12 @@ mod tests {
     fn a_404_fails_and_leaves_nothing() {
         let (base, _asked) = serve(Vec::new(), 404);
         let dir = tempfile::tempdir().unwrap();
-        let bundle = dir.path().join("gigaam-test");
+        let models = dir.path();
+        let bundle = bundle_dir(models, model().name);
         let result = download_from(
             &base,
             &model(),
-            &bundle,
+            models,
             3,
             |_, _| {},
             &AtomicBool::new(false),
