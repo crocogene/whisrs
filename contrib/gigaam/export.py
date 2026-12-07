@@ -182,24 +182,22 @@ def _candidates(index: dict[str, list[tuple]], name: str) -> list[tuple]:
 
 
 def _externalize(export_dir: Path, st_dir: Path, files: list[str]) -> dict:
-    """Rewrite `files` beside `export_dir` so their weights reference
-    `weights.data` — the concatenation of the official safetensors files,
-    which setup builds with a plain byte copy — and shrink what is left to
-    fp16 (RTen widens fp16 back to fp32 at load, so a lossless conversion
-    keeps the graph numerically the same). A weight that is the transpose
-    of its source gets a Transpose node over the external tensor, which
-    RTen folds away at load. Returns the parts `weights.data` is built
-    from."""
+    """Rewrite `files` beside `export_dir` so their weights reference the
+    official safetensors, which setup stores under `<name>.safetensors.data`
+    (RTen only accepts `data`-style extensions for external files, and the
+    bytes are exactly the ones huggingface serves), and shrink what is left
+    to fp16 (RTen widens fp16 back to fp32 at load, so a lossless
+    conversion keeps the graph numerically the same). A weight that is the
+    transpose of its source gets a Transpose node over the external tensor,
+    which RTen folds away at load. Returns the files the graphs read."""
     import onnx
     from onnx.external_data_helper import set_external_data
 
     index = _safetensors_index(st_dir)
-    parts = []
-    shift = 0
-    for fname in ("model.safetensors", "vad.safetensors"):
-        size = (st_dir / fname).stat().st_size
-        parts.append({"file": fname, "start": shift, "bytes": size})
-        shift += size
+    parts = [
+        {"file": fname, "start": 0, "bytes": (st_dir / fname).stat().st_size}
+        for fname in ("model.safetensors", "vad.safetensors")
+    ]
 
     (direct, flipped, packed, kept) = (0, 0, 0, 0)
     two_d: dict[tuple, list[tuple]] = {}
@@ -266,9 +264,8 @@ def _externalize(export_dir: Path, st_dir: Path, files: list[str]) -> dict:
                 }[dtype]
                 set_external_data(
                     init,
-                    location="weights.data",
-                    offset=parts[0 if matched[0] == "model.safetensors" else 1]["start"]
-                    + matched[3],
+                    location=matched[0] + ".data",
+                    offset=matched[3],
                     length=matched[4],
                 )
                 init.data_location = onnx.TensorProto.EXTERNAL
@@ -284,8 +281,8 @@ def _externalize(export_dir: Path, st_dir: Path, files: list[str]) -> dict:
         with path.open("wb") as f:
             f.write(model.SerializeToString())
         print(
-            f"{fname}: {fd} weights -> weights.data, {ff} transposed -> "
-            f"weights.data, {fp} stored as fp16, {fk} unchanged"
+            f"{fname}: {fd} weights externalized, {ff} transposed and "
+            f"externalized, {fp} stored as fp16, {fk} unchanged"
         )
     return {"parts": parts}
 

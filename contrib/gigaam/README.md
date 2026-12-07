@@ -8,13 +8,15 @@ no Python, no sidecar. The model comes in two pieces that meet at setup:
   shipped in the binary (`src/transcription/gigaam/bundles/v4-rnnt/`)
 - the **weights**: the official `model.safetensors` and `vad.safetensors`
   from [huggingface.co/ai-sage/GigaAM-v4](https://huggingface.co/ai-sage/GigaAM-v4),
-  which `whisrs setup` downloads (about 492 MB) and copies, one after the
-  other, into a `weights.data` beside the graphs
+  which `whisrs setup` downloads (about 492 MB) under their `.data` names
+  (`model.safetensors.data`, `vad.safetensors.data`) beside the graphs
 
-The graphs reference `weights.data` by offset; where a graph needs a weight
-transposed (the export traced `x @ w.T`), it carries a Transpose node over
-the external tensor that RTen folds away at load, verified bit-exact
-against the graphs with embedded weights.
+The graphs reference those files by offset (RTen only accepts
+`data`-style extensions for external data, so the downloaded bytes gain a
+name, never a transformation); where a graph needs a weight transposed
+(the export traced `x @ w.T`), it carries a Transpose node over the
+external tensor that RTen folds away at load, verified bit-exact against
+the graphs with embedded weights.
 
 ## Using it
 
@@ -52,8 +54,8 @@ python contrib/gigaam/export.py --from-hf ai-sage/GigaAM-v4 --out /tmp/export
 - traces the streaming graphs at `--future-context-ms` (default 320,
   choices 160/320/640) plus `vad.onnx` from the official safetensors
 - externalizes every weight that matches them, directly or as a
-  transpose, into references to a `weights.data` that is exactly the two
-  safetensors concatenated, and stores what is left (code-derived
+  transpose, into references to the safetensors themselves, and stores
+  what is left (code-derived
   constants, the decoders' fused LSTM weights) in the graphs as fp16 where
   that is lossless (RTen widens fp16 back to fp32 at load, so the numbers
   are unchanged)
@@ -63,7 +65,7 @@ and the seven graphs the new export wrote (not the safetensors, not the
 intermediates), and verify before committing:
 
 ```
-GIGAAM_TEST_BUNDLE=<dir with the graphs + weights.data> cargo test gigaam
+GIGAAM_TEST_BUNDLE=<dir with the graphs and the two *.data files> cargo test gigaam
 ```
 
 The golden fixtures in `tests/fixtures/gigaam/` hold the mel, VAD and

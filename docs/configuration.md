@@ -275,8 +275,8 @@ no Python at runtime.
 models, downloads Sber's weights straight from
 [huggingface.co/ai-sage/GigaAM-v4](https://huggingface.co/ai-sage/GigaAM-v4) (about
 492 MB) into `~/.local/share/whisrs/models/gigaam-v4-rnnt/`, and writes `[local-gigaam]
-model_path` to point there. The graph skeleton they hang on ships with whisrs itself, so
-the download is exactly the weights Sber published:
+model_path` to point there. The skeleton they hang on ships with whisrs, so the download
+is exactly the weights Sber published, under the `.data` names the graphs read:
 
 ```toml
 [general]

@@ -3,13 +3,15 @@
 //! `contrib/gigaam/export.py --from-hf` wrote these graphs with every
 //! weight that matches the official safetensors of
 //! huggingface.co/ai-sage/GigaAM-v4 externalized: the tensor references
-//! `weights.data` beside them, which setup assembles from the downloaded
-//! files (see [`crate::config::setup::gigaam`]). A weight that is only the
-//! transpose of its source gets a Transpose node over the external tensor,
-//! which RTen folds away at load. What stays in the graphs: the shapes and
-//! code, weights RTen could not take from the safetensors (code-derived
-//! constants, the decoders' fused LSTM weights, the rotary tables), stored
-//! as fp16 where that is lossless — RTen widens fp16 back to fp32 at load.
+//! `model.safetensors.data` / `vad.safetensors.data` beside them, which is
+//! the downloaded file itself under the `.data` name RTen accepts for
+//! external data (see [`crate::config::setup::gigaam`]). A weight that is
+//! only the transpose of its source gets a Transpose node over the
+//! external tensor, which RTen folds away at load. What stays in the
+//! graphs: the shapes and code, weights RTen could not take from the
+//! safetensors (code-derived constants, the decoders' fused LSTM weights,
+//! the rotary tables), stored as fp16 where that is lossless — RTen
+//! widens fp16 back to fp32 at load.
 
 use std::{fs, io, path::Path};
 

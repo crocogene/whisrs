@@ -492,8 +492,8 @@ pub const DEFAULT_WHISPER_MODEL: &str = "base.en";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GigaamModel {
     pub name: &'static str,
-    /// The files, by name and size in bytes, in the order `weights.data`
-    /// concatenates them.
+    /// The files, by their huggingface name and size in bytes. Setup
+    /// stores each under `<name>.data`, the name the graphs reference.
     pub weights: &'static [(&'static str, u64)],
     pub about: &'static str,
 }

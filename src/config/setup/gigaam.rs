@@ -1,17 +1,19 @@
-//! Downloading the GigaAM weights from Sber's huggingface repo and
-//! assembling them around the graph skeleton whisrs ships.
+//! Downloading the GigaAM weights from Sber's huggingface repo beside the
+//! graph skeleton whisrs ships.
 //!
 //! The skeleton (see `transcription::gigaam::skeleton`) is written first:
-//! its graphs reference `weights.data` beside them, so the download ends
-//! with that file — the two safetensors concatenated, nothing more. A file
-//! is written as a `.part` of its own (`<name>.<pid>-<id>.part`, so two
-//! downloads of one model never share one) and renamed only once it is
-//! whole: a cancelled, cut or short download never leaves a model that
+//! its graphs externalize their weights to files beside them, so each
+//! weights file is stored under its `.data` name
+//! ([`weights_name`]; the bytes are exactly the ones huggingface serves,
+//! but RTen only accepts `data`-style extensions for external data). A
+//! file is written as a `.part` of its own (`<name>.<pid>-<id>.part`, so
+//! two downloads of one model never share one) and renamed only once it
+//! is whole: a cancelled, cut or short download never leaves a model that
 //! looks installed, and each removes its own `.part` on every way out but
 //! success.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -38,20 +40,17 @@ pub fn part_path(dir: &Path, file: &str, id: u64) -> PathBuf {
 }
 
 /// Every path a download of `model` leaves behind until it is whole: one
-/// `.part` per weights file, and the one `weights.data` is assembled in.
+/// `.part` per weights file.
 pub fn part_paths(dir: &Path, model: &GigaamModel, id: u64) -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = model
+    model
         .weights
         .iter()
         .map(|(file, _)| part_path(dir, file, id))
-        .collect();
-    paths.push(part_path(dir, "weights.data", id));
-    paths
+        .collect()
 }
 
 /// Whether the bundle for `model` is whole in `dir`: every skeleton file,
-/// every weights file at its exact size, and the `weights.data` beside
-/// them.
+/// every weights file at its exact size, under its `.data` name.
 pub fn has_bundle(dir: &Path, model: &GigaamModel) -> bool {
     for (name, _) in skeleton::FILES {
         if !dir.join(name).is_file() {
@@ -59,11 +58,24 @@ pub fn has_bundle(dir: &Path, model: &GigaamModel) -> bool {
         }
     }
     for (file, size) in model.weights {
-        if dir.join(file).metadata().map(|m| m.len()).ok() != Some(*size) {
+        if dir
+            .join(weights_name(file))
+            .metadata()
+            .map(|m| m.len())
+            .ok()
+            != Some(*size)
+        {
             return false;
         }
     }
-    dir.join("weights.data").is_file()
+    true
+}
+
+/// The name a weights file is stored under. Its bytes are exactly the
+/// ones huggingface serves, but RTen only accepts external-data files
+/// whose extension starts with `data`, so Sber's `.safetensors` gains one.
+pub fn weights_name(file: &str) -> String {
+    format!("{file}.data")
 }
 
 /// Download the weights of `model` into its bundle directory,
@@ -102,7 +114,13 @@ pub fn download_from(
             return Err(DownloadError::Cancelled);
         }
         // Whole already, from a download before: skip it.
-        if dir.join(file).metadata().map(|m| m.len()).ok() == Some(*size) {
+        if dir
+            .join(weights_name(file))
+            .metadata()
+            .map(|m| m.len())
+            .ok()
+            == Some(*size)
+        {
             done += size;
             on_progress(done, Some(total));
             continue;
@@ -119,30 +137,7 @@ pub fn download_from(
         done += size;
         on_progress(done, Some(total));
     }
-    let part = part_path(&dir, "weights.data", id);
-    let dest = dir.join("weights.data");
-    let result = (|| -> Result<(), DownloadError> {
-        let mut out = File::create(&part)
-            .map_err(|e| failed(format!("failed to create {}: {e}", part.display())))?;
-        for (file, size) in model.weights {
-            let mut src = File::open(dir.join(file))
-                .map_err(|e| failed(format!("failed to read {file}: {e}")))?;
-            let copied = io::copy(&mut src, &mut out)
-                .map_err(|e| failed(format!("failed to assemble weights.data: {e}")))?;
-            if copied != *size {
-                return Err(failed(format!("{file} is {copied} bytes, expected {size}")));
-            }
-        }
-        out.sync_all()
-            .map_err(|e| failed(format!("failed to assemble weights.data: {e}")))?;
-        fs::rename(&part, &dest)
-            .map_err(|e| failed(format!("failed to save {}: {e}", dest.display())))?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&part);
-    }
-    result.map(|_| dir.to_path_buf())
+    Ok(dir)
 }
 
 /// Fetch one weights file: its `.part` renamed into place once the bytes
@@ -176,7 +171,7 @@ fn fetch_one(
     }
 
     let part = part_path(dir, file, id);
-    let dest = dir.join(file);
+    let dest = dir.join(weights_name(file));
     let result = (|| -> Result<(), DownloadError> {
         let mut out = File::create(&part)
             .map_err(|e| failed(format!("failed to create {}: {e}", part.display())))?;
@@ -290,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn a_whole_download_assembles_weights_data() {
+    fn a_whole_download_names_the_weights_as_data() {
         let bodies = bodies();
         let (base, asked) = serve(bodies.clone(), 200);
         let dir = tempfile::tempdir().unwrap();
@@ -310,14 +305,18 @@ mod tests {
         assert_eq!(asked.recv().unwrap(), "/model.safetensors");
         assert_eq!(asked.recv().unwrap(), "/vad.safetensors");
         assert!(has_bundle(&bundle, &model()));
-        // The skeleton is there, the weights are there, and weights.data
-        // is the concatenation.
+        // The skeleton is there, and the weights are under their `.data`
+        // names, byte for byte what huggingface serves.
         for (name, _) in skeleton::FILES {
             assert!(bundle.join(name).is_file(), "{name}");
         }
-        let mut want = bodies[0].clone();
-        want.extend(&bodies[1]);
-        assert_eq!(fs::read(bundle.join("weights.data")).unwrap(), want);
+        for (i, (file, _)) in model().weights.iter().enumerate() {
+            assert_eq!(
+                fs::read(bundle.join(weights_name(file))).unwrap(),
+                bodies[i],
+                "{file}"
+            );
+        }
         assert_eq!(seen.last(), Some(&(model().bytes(), Some(model().bytes()))));
     }
 
@@ -331,7 +330,7 @@ mod tests {
         let models = dir.path();
         let bundle = bundle_dir(models, model().name);
         fs::create_dir_all(&bundle).unwrap();
-        fs::write(bundle.join("model.safetensors"), &bodies[0]).unwrap();
+        fs::write(bundle.join(weights_name("model.safetensors")), &bodies[0]).unwrap();
         download_from(
             &base,
             &model(),
@@ -371,11 +370,7 @@ mod tests {
             .collect();
         // The skeleton stays (it is not a download), no weights or `.part`s do.
         assert!(!left.iter().any(|n| n.contains(".part")), "{left:?}");
-        assert!(
-            !left.iter().any(|n| n.ends_with(".safetensors")),
-            "{left:?}"
-        );
-        assert!(!bundle.join("weights.data").exists());
+        assert!(!left.iter().any(|n| n.contains(".data")), "{left:?}");
     }
 
     #[test]
@@ -397,8 +392,8 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(bundle.join("model.json").is_file());
-        assert!(!bundle.join("model.safetensors").exists());
-        assert!(!bundle.join("weights.data").exists());
+        assert!(!bundle.join(weights_name("model.safetensors")).exists());
+        assert!(!bundle.join(weights_name("vad.safetensors")).exists());
     }
 
     #[test]
@@ -406,7 +401,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = part_paths(dir.path(), &model(), 1);
         let b = part_paths(dir.path(), &model(), 2);
-        assert_eq!(a.len(), model().weights.len() + 1);
+        assert_eq!(a.len(), model().weights.len());
         for (x, y) in a.iter().zip(&b) {
             assert_ne!(x, y);
         }
