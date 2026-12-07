@@ -515,7 +515,7 @@ fn a_gigaam_model_is_picked_and_downloaded() {
     );
     assert!(setup(&fixture).download.is_none());
     assert!(status(&fixture).contains("nothing is left behind"));
-    assert_eq!(fixture.app.orphans.len(), 3);
+    assert_eq!(fixture.app.orphans.len(), parts.len());
     fixture.app.update(Msg::Download(Download::Done {
         id,
         result: Err(DownloadError::Cancelled),
