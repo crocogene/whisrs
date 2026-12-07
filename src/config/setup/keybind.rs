@@ -205,8 +205,7 @@ pub fn append(compositor: &Compositor, path: &Path, whisrs: &str) -> Result<Path
             compositor.name()
         )
     })?;
-    let contents = std::fs::read_to_string(path)
-        .with_context(|| format!("failed to read {}", path.display()))?;
+    std::fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
     if bound_in(compositor, path, 0) {
         return Ok(path.to_path_buf());
     }
