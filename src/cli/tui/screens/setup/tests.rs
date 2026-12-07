@@ -499,7 +499,13 @@ fn a_gigaam_model_is_picked_and_downloaded() {
     press(&mut fixture.app, "\n");
     assert_eq!(setup(&fixture).step, Step::Key);
     let parts = setup(&fixture).partial();
-    assert_eq!(parts.len(), 3);
+    assert_eq!(
+        parts.len(),
+        whisrs::config::catalog::gigaam_model("v4-rnnt")
+            .unwrap()
+            .weights
+            .len()
+    );
     assert!(parts.iter().all(|(pid, _)| *pid == id));
 
     // Esc ends it on screen at once; all `.part`s go on the way out.
